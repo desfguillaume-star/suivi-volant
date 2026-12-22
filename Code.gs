@@ -16,7 +16,8 @@
  * ⚠️ Ne publiez jamais ce fichier sur GitHub avec votre vrai mot de passe dedans.
  */
 var CODE_SECRET = 'CHANGEZ-MOI';
-var NOM_DOSSIER_COPIES = 'Sauvegardes volants';
+var NOM_DOSSIER_COPIES = 'Sauvegardes La Plume';
+var ANCIEN_DOSSIER_COPIES = 'Sauvegardes volants';
 var NB_COPIES_GARDEES = 30;
 var VOLANTS_PAR_TUBE = 12;
 var PRIX_TUBE_DEFAUT = 23.95;
@@ -515,17 +516,24 @@ function rebuildBilan_(ss, saisons, etat, by) {
   sh.activate();
 }
 
-/* ---------- Copie de sécurité quotidienne ----------
+/* ---------- Copie de sécurité (volants et compta) ----------
  * Facultatif. Pour l'activer : dans l'éditeur Apps Script, menu « Déclencheurs » (icône horloge) > Ajouter un déclencheur >
- * fonction « copieDeSecurite », source « Selon le temps », « Minuteur quotidien ».
- * Une copie datée du Sheet est rangée dans le dossier « Sauvegardes volants » (les 30 plus récentes sont gardées).
+ * fonction « copieDeSecurite », source « Selon le temps », « Minuteur hebdomadaire ».
+ * Une copie datée du Sheet est rangée dans le dossier « Sauvegardes La Plume » (les 30 plus récentes sont gardées).
  */
 function copieDeSecurite() {
   var file = DriveApp.getFileById(SpreadsheetApp.getActive().getId());
   var it = DriveApp.getFoldersByName(NOM_DOSSIER_COPIES);
-  var dossier = it.hasNext() ? it.next() : DriveApp.createFolder(NOM_DOSSIER_COPIES);
+  var dossier;
+  if (it.hasNext()) {
+    dossier = it.next();
+  } else {
+    var ancien = DriveApp.getFoldersByName(ANCIEN_DOSSIER_COPIES);
+    // l'ancien dossier est renommé pour garder les copies au même endroit
+    dossier = ancien.hasNext() ? ancien.next().setName(NOM_DOSSIER_COPIES) : DriveApp.createFolder(NOM_DOSSIER_COPIES);
+  }
   var stamp = Utilities.formatDate(new Date(), 'Europe/Paris', 'yyyy-MM-dd');
-  var nom = 'Volants – copie ' + stamp;
+  var nom = 'La Plume – volants et compta – copie ' + stamp;
   var deja = dossier.getFilesByName(nom);
   if (deja.hasNext()) return; // une seule copie par jour
   file.makeCopy(nom, dossier);
