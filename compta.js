@@ -70,10 +70,25 @@
         events.forEach(function (e) { if (!e.synced && ok[e.id]) { e.synced = true; changed.push(e); } });
         mirrorSave(); return idbPut(changed);
       })
+      .then(pull)
       .then(function () { return { ok: true }; })
       .catch(function (err) { return { ok: false, reason: String((err && err.message) || err) }; })
       .then(function (res) { syncing = false; renderSync(); return res; });
   }
+  /* Le Sheet est la référence : on récupère tout ce que le téléphone n'a pas. */
+  function pull() {
+    return fetch(cfg.url + (cfg.url.indexOf('?') < 0 ? '?' : '&') + 'token=' + encodeURIComponent(cfg.token), { redirect: 'follow' })
+      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r || !r.ok) throw new Error('Lecture du Sheet impossible.');
+        var added = K.mergeEvents(events, r.compta || []);
+        if (!added.length) return;
+        added.forEach(function (e) { e.synced = true; events.push(e); });
+        mirrorSave(); render();
+        return idbPut(added);
+      });
+  }
+
   function renderSync() {
     var pend = events.filter(function (e) { return !e.synced; }).length, b = $('cptSync');
     if (!cfg.url || !cfg.token) { b.textContent = '⚠ Sauvegarde compta à configurer'; b.className = 'badge warn'; }
@@ -331,8 +346,12 @@
   }
 
   /* ---------- démarrage ---------- */
+  window.addEventListener('online', function () { scheduleSync(500); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') scheduleSync(800); });
+
   window.Compta = {
-    open: function () { if (root) { root.hidden = false; render(); } },
+    sync: function () { return sync(); },
+    open: function () { if (root) { root.hidden = false; render(); scheduleSync(300); } },
     close: function () { if (root) root.hidden = true; }
   };
 
