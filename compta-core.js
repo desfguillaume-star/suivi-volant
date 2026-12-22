@@ -50,7 +50,7 @@
     Object.keys(latest).forEach(function (k) {
       var e = latest[k];
       if (e.deleted) return;
-      var rec = Object.assign({ id: e.key }, e.data);
+      var rec = Object.assign({ id: e.key }, e.data, { ts: e.ts });
       if (e.kind === 'op') out.ops.push(rec);
       else if (e.kind === 'cheque') {
         if (rec.statut === 'rejete') return;
@@ -66,7 +66,7 @@
     out.membres.forEach(function (m) {
       var montant = Number(m.montant) || 0;
       if (m.paye && montant > 0) {
-        out.ops.push({ id: 'm-' + m.id, date: m.date || saisonBounds(m.saison).debut, saison: m.saison, sens: 'recette',
+        out.ops.push({ id: 'm-' + m.id, ts: m.ts, date: m.date || saisonBounds(m.saison).debut, saison: m.saison, sens: 'recette',
           libelle: 'Cotisation ' + m.prenom, montant: montant, categorie: 'Adhésions', mode: m.mode || 'virement', pointe: true, auto: true });
       }
     });
@@ -92,15 +92,21 @@
     return { recettes: round2(rec), depenses: round2(dep), resultat: round2(rec - dep), chequesAttente: round2(attente) };
   }
 
-  /* Solde de caisse espèces à une date (toutes saisons confondues depuis le début) et écart avec le dernier comptage. */
+  /* Solde de caisse espèces à une date (toutes saisons confondues).
+     Il repart du dernier comptage : on ajoute seulement les opérations en espèces postérieures
+     (date suivante, ou même jour mais saisies après le comptage). L'argent déposé en banque est ainsi pris en compte. */
   function caisse(state, atIso) {
-    var solde = 0;
-    state.ops.forEach(function (o) {
-      if (o.mode === 'espèces' && o.date <= atIso && !enAttente(o)) solde += o.sens === 'recette' ? o.montant : -o.montant;
-    });
     var dernier = null;
-    state.comptages.forEach(function (c) { if (c.date <= atIso && (!dernier || c.date >= dernier.date)) dernier = c; });
-    return { solde: round2(solde), comptage: dernier, ecart: dernier ? round2(dernier.montant - solde) : null };
+    state.comptages.forEach(function (c) {
+      if (c.date <= atIso && (!dernier || c.date > dernier.date || (c.date === dernier.date && c.ts > dernier.ts))) dernier = c;
+    });
+    var solde = dernier ? dernier.montant : 0;
+    state.ops.forEach(function (o) {
+      if (o.mode !== 'espèces' || o.date > atIso || enAttente(o)) return;
+      if (dernier && (o.date < dernier.date || (o.date === dernier.date && o.ts <= dernier.ts))) return;
+      solde += o.sens === 'recette' ? o.montant : -o.montant;
+    });
+    return { solde: round2(solde), comptage: dernier };
   }
 
   /* Répartition par catégorie pour une saison : { recettes: {cat: €}, depenses: {cat: €} }. */
