@@ -40,22 +40,43 @@
     window.dispatchEvent(new Event('app-unlocked'));
   }
 
+  function create() {
+    return navigator.credentials.create({ publicKey: {
+      challenge: rnd(32), rp: { name: 'La Plume Beynatoise' },
+      user: { id: rnd(16), name: 'tresorerie', displayName: 'Trésorerie' },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
+      timeout: 60000
+    } });
+  }
+
   /* ----- premier lancement : enregistrer l'empreinte / le code du téléphone ----- */
   function setup() {
     msg('lockSetMsg', '');
     bioAvailable().then(function (ok) {
       if (!ok) { save({ v: 2, cred: null, off: true }); return unlockOk(); }   // téléphone sans verrou possible : pas de verrou
-      return navigator.credentials.create({ publicKey: {
-        challenge: rnd(32), rp: { name: 'La Plume Beynatoise' },
-        user: { id: rnd(16), name: 'tresorerie', displayName: 'Trésorerie' },
-        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
-        timeout: 60000
-      } }).then(function (c) { save({ v: 2, cred: b64(c.rawId) }); unlockOk(); },
+      return create().then(function (c) { save({ v: 2, cred: b64(c.rawId) }); unlockOk(); },
         function () { msg('lockSetMsg', 'Le verrou n\'a pas pu être activé. Réessayez, ou continuez sans verrou.'); });
     });
   }
   function skip() { save({ v: 2, cred: null, off: true }); unlockOk(); }
+
+  /* ----- réglage : activer ou désactiver le verrou depuis « Sauvegarde et sécurité » ----- */
+  function isOn() { var s = stored(); return !!(s && s.cred && !s.off); }
+  function refreshToggle() {
+    $('lockToggle').textContent = isOn() ? 'Désactiver le verrou' : 'Activer le verrou';
+    $('lockState').textContent = isOn() ? 'Verrou activé.' : 'Verrou désactivé : l\'appli s\'ouvre directement.';
+  }
+  function toggle() {
+    var s = stored();
+    if (isOn()) { save({ v: 2, cred: s.cred, off: true }); return refreshToggle(); }
+    if (s && s.cred) { save({ v: 2, cred: s.cred }); return refreshToggle(); }
+    bioAvailable().then(function (ok) {
+      if (!ok) { $('lockState').textContent = 'Ce téléphone ne permet pas d\'activer le verrou.'; return; }
+      return create().then(function (c) { save({ v: 2, cred: b64(c.rawId) }); refreshToggle(); },
+        function () { $('lockState').textContent = 'Le verrou n\'a pas pu être activé. Réessayez.'; });
+    });
+  }
 
   /* ----- déverrouillage ----- */
   function unlockByBio() {
@@ -75,7 +96,10 @@
       if (document.hidden) hiddenAt = Date.now();
       else if (unlocked && hiddenAt && Date.now() - hiddenAt > IDLE_MS) { unlocked = false; start(); }
     });
+    $('lockToggle').addEventListener('click', toggle);
+    window.addEventListener('app-unlocked', refreshToggle);
     start();
+    refreshToggle();
   }
 
   function start() {
