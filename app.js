@@ -112,24 +112,33 @@
         events.forEach(function (e) { if (!e.synced && ok[e.id]) { e.synced = true; changed.push(e); } });
         mirrorSave(); return idbPut(changed);
       })
+      .then(pull)
       .then(function () { cfg.lastSyncOk = Date.now(); cfgSave(); return { ok: true }; })
       .catch(function (err) { return { ok: false, reason: String((err && err.message) || err) }; })
       .then(function (res) { syncing = false; render(); return res; });
   }
 
-  function restoreFromSheet() {
-    if (!cfg.url || !cfg.token) { $('backupMsg').textContent = 'Renseignez d\'abord l\'adresse et le code secret.'; return; }
-    $('backupMsg').textContent = 'Lecture du Sheet…';
-    fetch(cfg.url + (cfg.url.indexOf('?') < 0 ? '?' : '&') + 'token=' + encodeURIComponent(cfg.token), { redirect: 'follow' })
+  /* Le Sheet est la référence : on récupère tout ce que le téléphone n'a pas. Retourne le nombre d'éléments ajoutés. */
+  function pull() {
+    return fetch(cfg.url + (cfg.url.indexOf('?') < 0 ? '?' : '&') + 'token=' + encodeURIComponent(cfg.token), { redirect: 'follow' })
       .then(function (r) { return r.json(); })
       .then(function (r) {
         if (!r || !r.ok) throw new Error(r && r.error === 'token' ? 'Code secret incorrect.' : 'Réponse inattendue du script.');
         var added = C.mergeEvents(events, r.events || []);
-        added.forEach(function (e) { e.synced = true; });
-        if (added.length) return addEvents(added, true).then(function () { return added.length; });
-        return 0;
+        if (!added.length) return 0;
+        return addEvents(added, true).then(function () { return added.length; });
+      });
+  }
+
+  function restoreFromSheet() {
+    if (!cfg.url || !cfg.token) { $('backupMsg').textContent = 'Renseignez d\'abord l\'adresse et le code secret.'; return; }
+    $('backupMsg').textContent = 'Lecture du Sheet…';
+    var compta = window.Compta && window.Compta.sync ? window.Compta.sync() : Promise.resolve({ ok: true });
+    Promise.all([pull(), compta])
+      .then(function (r) {
+        if (!r[1].ok) throw new Error('compta : ' + r[1].reason);
+        $('backupMsg').textContent = 'Volants et compta à jour avec le Sheet.';
       })
-      .then(function (n) { $('backupMsg').textContent = n ? n + ' élément(s) récupéré(s) depuis le Sheet.' : 'Rien de nouveau : votre appli est déjà à jour avec le Sheet.'; })
       .catch(function (err) { $('backupMsg').textContent = 'Échec : ' + ((err && err.message) || err); });
   }
 
@@ -512,7 +521,7 @@
   }
 
   window.addEventListener('online', function () { scheduleSync(500); });
-  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && pendingEvents().length) scheduleSync(800); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') scheduleSync(800); });
 
   if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); }); }
 
