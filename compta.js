@@ -97,7 +97,7 @@
     $('cptKpis').innerHTML =
       k(eur(t.recettes), 'recettes') + k(eur(t.depenses), 'dépenses') + k(eur(t.resultat), 'résultat') + k(eur(t.chequesAttente), 'chèques en attente') +
       k(eur(c.solde), 'caisse espèces (calculée)') + k(c.comptage ? eur(c.comptage.montant) : '–', 'caisse comptée') +
-      k(c.ecart == null ? '–' : eur(c.ecart), 'écart de caisse') + k(mem.payes + ' / ' + mem.total, 'membres à jour');
+      k(mem.payes + ' / ' + mem.total, 'membres à jour');
 
     function bloc(titre, obj) {
       var cles = Object.keys(obj).sort();
