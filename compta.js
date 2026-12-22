@@ -286,7 +286,7 @@
     $('cptSync').addEventListener('click', function () { sync().then(function (r) { toast(r.ok ? 'Sauvegarde à jour' : 'Échec : ' + r.reason); }); });
     $('cptExport').addEventListener('click', function () {
       var blob = new Blob([JSON.stringify({ app: 'compta', version: 1, exportedAt: new Date().toISOString(), events: events.map(function (e) { return { id: e.id, ts: e.ts, kind: e.kind, key: e.key, data: e.data, deleted: e.deleted }; }) }, null, 1)], { type: 'application/json' });
-      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'compta-' + today() + '.json'; document.body.appendChild(a); a.click();
+      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'compta-sauvegarde-complete-' + today() + '.json'; document.body.appendChild(a); a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     });
     $('cptImport').addEventListener('click', function () { $('cptFile').click(); });
