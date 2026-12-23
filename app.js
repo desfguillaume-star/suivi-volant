@@ -176,7 +176,7 @@
   function renderHero(s, regler, enCours) {
     var jour = regler.indexOf(choisi) >= 0 ? choisi : regler[0] || '', f = $('ask');
     if (f.getAttribute('data-date') !== jour) { f.setAttribute('data-date', jour); nb = null; askReset(); }
-    f.hidden = !enCours; $('pad').hidden = $('askNone').hidden = !jour;
+    f.hidden = !enCours; $('pad').hidden = $('askFoot').hidden = !jour; $('volAutre').hidden = !!jour;
     $('volDate').textContent = jour ? (jour === today() ? 'Aujourd\'hui, ' + C.longDate(jour).toLowerCase() : C.longDate(jour)) : enCours && s.n ? 'Tout est à jour' : s.n ? moy(s.avgPlayers) + ' joueurs en moyenne' : 'Aucune séance';
     $('volSub').textContent = jour ? 'Combien de joueurs ?' : !enCours ? plur(s.n, 'séance') + ', ' + plur(s.players, 'joueur') + ' au total' : 'Prochain créneau : ' + C.longDate(C.prochainCreneau(today())).toLowerCase();
     renderPad();
@@ -189,6 +189,7 @@
     $('askT').querySelectorAll('button').forEach(function (b, i) { b.setAttribute('aria-pressed', String(i === Math.min(tb, 3))); if (i === 3) b.textContent = tb > 3 ? tb : '3+'; });
     var pret = nb != null || tb > 0;
     $('askSave').classList.toggle('vide', !pret);
+    $('askSave').hidden = $('pad').hidden && !tb;   // rien à enregistrer tant qu'aucun tube n'est choisi
     $('askSave').textContent = askWarn ? 'Confirmer quand même' : 'Enregistrer' + (nb != null ? ' ' + plur(nb, 'joueur') + (tb ? ' et ' + plur(tb, 'tube') : '') : tb ? ' ' + plur(tb, 'tube') : '');
   }
 
@@ -206,8 +207,9 @@
     var passes = regler.filter(function (d) { return d < today(); }).length;
     $('volRegler').innerHTML = !n ? '' : '<button type="button" class="soft" id="reglerBtn" aria-expanded="' + reglerOuvert + '"><span>' + plur(n, 'jour') + ' à renseigner</span><span>' + (reglerOuvert ? 'Masquer' : 'Voir') + '</span></button>' +
       (reglerOuvert ? '<div class="regler">' + regler.map(function (d) { return ligne('m', { id: d, date: d }); }).join('') + (passes > 1 ? '<button type="button" class="wide" id="noneAll">Aucune séance ces ' + passes + ' jours-là</button>' : '') + '</div>' : '');
-    $('volNb').textContent = plur(s.n, 'séance') + (s.n ? ', ' + moy(s.avgPlayers) + ' joueurs en moyenne' : '');
-    $('volTubes').textContent = tubesSeuls ? 'Tout voir' : plur(s.tubes, 'tube');
+    $('volNb').firstChild.textContent = plur(s.n, 'séance') + ', ' + plur(s.tubes, 'tube');
+    $('volMoy').textContent = s.n ? moy(s.avgPlayers) + ' joueurs en moyenne' : '';
+    $('volTubes').textContent = tubesSeuls ? 'Tout voir' : 'Tubes seulement';
     $('volTubes').hidden = !tubesSeuls && !restocks.length;
     add('t', restocks);
     if (!tubesSeuls) { add('s', sessions); add('n', deSaison(st.noSessions, saison).filter(function (x) { return !avecSeance[x.date]; })); }
@@ -367,9 +369,9 @@
     function marquer() { if (!x) $('shDates').querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-v') === date.value)); }); }
     function init() {
       var cr = C.derniersCreneaux(today(), 3), regler = aRegler(st);
-      if (k === 't' && cr[0] !== today()) cr = [today()].concat(cr.slice(0, 2));
+      if ((k === 't' || !regler.length) && cr[0] !== today()) cr = [today()].concat(cr.slice(0, 2));
       n.value = x ? (k === 't' ? x.tubes : x.players) : k === 't' ? 1 : '';
-      date.value = x ? x.date : o.date || (k === 't' ? today() : regler[0] || cr[0]);
+      date.value = x ? x.date : o.date || (k === 't' ? today() : regler[0] || today());
       $('shNL').textContent = k === 't' ? 'Tubes sortis pour les joueurs' : 'Nombre de joueurs';
       if (!x) $('shDates').innerHTML = UI.buttons(cr.map(function (d) { return [d, d === today() ? 'Aujourd\'hui' : jourCourt(d)]; }));
       marquer(); hint(); reset();
@@ -417,7 +419,7 @@
     var k = b.getAttribute('data-k');
     if (b.id === 'reglerBtn') { reglerOuvert = !reglerOuvert; render(); }
     else if (b.id === 'volTubes') { tubesSeuls = !tubesSeuls; render(); }
-    else if (b.id === 'volAutre') fiche({ k: 's' });
+    else if (b.id === 'volAutre' || b.id === 'askAutre') fiche({ k: 's' });
     else if (k === 'm') { choisi = b.getAttribute('data-date'); nb = null; render(); $('scroll').scrollTop = 0; }
     else if (b.id === 'noneAll') { var st = currentState(); markNone(aRegler(st).filter(function (d) { return d < today(); })); }
     else if (k === 'n') fiche({ k: 's', date: b.getAttribute('data-date'), etat: k });
@@ -426,6 +428,9 @@
       if (x) fiche({ k: k, x: x });
     }
   });
+  /* L'historique garde son état, ouvert ou fermé, d'une fois sur l'autre. */
+  try { $('volHist').open = localStorage.getItem('volants-hist') === '1'; } catch (e) {}
+  $('volHist').addEventListener('toggle', function () { try { localStorage.setItem('volants-hist', this.open ? '1' : '0'); } catch (e) {} });
   $('hist').addEventListener('click', function (e) {
     var b = e.target.closest('[data-hid]'); if (!b) return;
     var ev = events.filter(function (y) { return y.id === b.getAttribute('data-hid'); })[0];
