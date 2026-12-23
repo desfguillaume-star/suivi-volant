@@ -1,9 +1,10 @@
 /* Service worker : l'appli s'ouvre même sans réseau (gymnase). Les données, elles, vivent dans IndexedDB, pas ici. */
-var CACHE = 'volants-v15';
-var FILES = ['./', 'index.html', 'app.js', 'core.js', 'compta.js', 'compta-core.js', 'lock.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+var CACHE = 'volants-v21';
+var FILES = ['./', 'index.html', 'style.css', 'fonts/figtree.woff2', 'ui.js', 'app.js', 'core.js', 'compta.js', 'compta-core.js', 'lock.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
+/* « reload » : fichiers pris sur le site et non dans le cache du navigateur, pour ne jamais mélanger deux versions. */
 self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
+  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES.map(function (f) { return new Request(f, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));
 });
 
 self.addEventListener('activate', function (e) {

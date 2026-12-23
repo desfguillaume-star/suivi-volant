@@ -40,17 +40,6 @@
     return { sessions: sessions, restocks: restocks, noSessions: noSessions, settings: settings };
   }
 
-  /* Dernière version d'une fiche (séance ou restock) avant un événement donné (pour « Annuler »). */
-  function previousVersion(events, key, beforeEventId) {
-    var list = events.filter(function (e) { return (e.type === 'session' && e.sid === key) || (e.type === 'restock' && e.rid === key) || (e.type === 'noSession' && e.nid === key); }).sort(cmpEvents);
-    var prev = null;
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].id === beforeEventId) break;
-      prev = list[i];
-    }
-    return prev;
-  }
-
   /* Saison d'une date : du 1er septembre au 31 août, ex. « 2026/2027 ». */
   function saisonOf(iso) {
     var y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7)), start = m >= 9 ? y : y - 1;
@@ -68,17 +57,6 @@
     return j.charAt(0).toUpperCase() + j.slice(1) + ' ' + d.getUTCDate() + ' ' + MOIS[d.getUTCMonth()];
   }
 
-  /* Date proposée pour une nouvelle séance : aujourd'hui si c'est lundi ou vendredi, sinon le dernier lundi/vendredi passé. */
-  function defaultSessionDate(todayIso) {
-    var d = todayIso;
-    for (var i = 0; i < 7; i++) {
-      var w = weekday(d);
-      if (w === 1 || w === 5) return d;
-      d = addDays(d, -1);
-    }
-    return todayIso;
-  }
-
   /* Lundis et vendredis des 6 dernières semaines (après la première séance, aujourd'hui exclu) sans séance saisie
      et pas marqués « pas de séance ». Les trous plus anciens (vacances d'été…) ne sont plus signalés. */
   function missingSessionDates(sessions, noSessions, todayIso) {
@@ -94,6 +72,36 @@
       d = addDays(d, 1);
     }
     return out;
+  }
+
+  function estJourDeSeance(iso) { var w = weekday(iso); return w === 1 || w === 5; }
+
+  /* Les n derniers lundis et vendredis, du plus récent au plus ancien (aujourd'hui compris). */
+  function derniersCreneaux(todayIso, n) {
+    var out = [];
+    for (var d = todayIso; out.length < n; d = addDays(d, -1)) if (estJourDeSeance(d)) out.push(d);
+    return out;
+  }
+  function prochainCreneau(todayIso) {
+    var d = addDays(todayIso, 1);
+    while (!estJourDeSeance(d)) d = addDays(d, 1);
+    return d;
+  }
+
+  /* Jours à régler, du plus récent au plus ancien : aujourd'hui si c'est jour de séance, puis les jours signalés plus haut. */
+  function joursARegler(sessions, noSessions, todayIso) {
+    var out = missingSessionDates(sessions, noSessions, todayIso).reverse();
+    var fait = sessions.concat(noSessions || []).some(function (x) { return x.date === todayIso; });
+    return estJourDeSeance(todayIso) && !fait ? [todayIso].concat(out) : out;
+  }
+
+  /* Moyenne de joueurs selon le jour : { lundi, vendredi, autres }, null s'il n'y a pas de séance ce jour-là. */
+  function moyenneParJour(sessions) {
+    function moy(f) {
+      var l = sessions.filter(function (s) { return f(weekday(s.date)); });
+      return l.length ? l.reduce(function (t, s) { return t + s.players; }, 0) / l.length : null;
+    }
+    return { lundi: moy(function (w) { return w === 1; }), vendredi: moy(function (w) { return w === 5; }), autres: moy(function (w) { return w !== 1 && w !== 5; }) };
   }
 
   function stats(sessions, settings, restocks) {
@@ -180,9 +188,9 @@
 
   root.Core = {
     PER_TUBE: PER_TUBE, WEEKS: WEEKS, SESSIONS_YEAR: SESSIONS_YEAR, CLOSED_PER_YEAR: CLOSED_PER_YEAR, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
-    cmpEvents: cmpEvents, computeState: computeState, previousVersion: previousVersion,
+    cmpEvents: cmpEvents, computeState: computeState,
     stats: stats, validateSession: validateSession, validateRestock: validateRestock, mergeEvents: mergeEvents, csv: csv,
     daysBetween: daysBetween, saisonOf: saisonOf, addDays: addDays, weekday: weekday, longDate: longDate,
-    defaultSessionDate: defaultSessionDate, missingSessionDates: missingSessionDates
+    missingSessionDates: missingSessionDates, joursARegler: joursARegler, derniersCreneaux: derniersCreneaux, prochainCreneau: prochainCreneau, moyenneParJour: moyenneParJour
   };
 })(typeof window !== 'undefined' ? window : module.exports);

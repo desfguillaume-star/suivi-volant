@@ -1,17 +1,17 @@
 (function () {
   'use strict';
-  var K = window.ComptaCore;
+  var K = window.ComptaCore, UI = window.UI;
+  var esc = UI.esc, today = UI.today, toast = UI.toast, plur = UI.plur;
   var $ = function (id) { return document.getElementById(id); };
-  var root = null, db = null, events = [], cfg = { url: '', token: '' }, syncing = false, syncTimer = null;
-  var season = null, tab = 'op', pendingDel = null;
+  var ready = false, db = null, events = [], cfg = { url: '', token: '' }, syncing = false, syncTimer = null;
+  var showPaid = false, F = { sens: '', mode: '', categorie: '', q: '', averif: false };   // filtres de la liste des opérations
 
   /* ---------- utilitaires ---------- */
-  function today() { var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
   function eur(n) { return (n == null || isNaN(n)) ? '–' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }); }
-  function fmtDate(iso) { var p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : iso; }
-  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function signe(n) { return (n < -0.004 ? '−' : n > 0.004 ? '+' : '') + eur(Math.abs(n)); }
+  function jour(iso) { return iso.slice(8) + '/' + iso.slice(5, 7); }
+  function fmtDate(iso) { return jour(iso) + '/' + iso.slice(0, 4); }
   function newId() { return 'c-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
-  function toast(t) { var el = $('cptToast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(function () { el.classList.remove('on'); }, 2200); }
 
   /* ---------- stockage séparé de celui des volants ---------- */
   function idbOpen() {
@@ -45,21 +45,32 @@
   /* Une seule configuration pour toute l'appli : celle des volants (adresse + code secret). */
   function cfgLoad() { try { var c = JSON.parse(localStorage.getItem('volants-cfg') || '{}'); cfg.url = c.url || ''; cfg.token = c.token || ''; } catch (e) {} }
 
-  function record(kind, key, data, deleted) {
-    var ev = { id: newId(), ts: new Date().toISOString(), kind: kind, key: key, data: data, deleted: !!deleted, synced: false };
-    events.push(ev); mirrorSave();
-    idbPut([ev]).then(function (ok) { if (!ok) toast('Stockage de secours uniquement'); });
+  function record(kind, key, data, deleted) { return recordAll([[kind, key, data, deleted]]); }
+  /* Plusieurs fiches d'un coup : [[type, clé, données, supprimée], …]. */
+  function recordAll(list) {
+    var evs = list.map(function (x) { return { id: newId(), ts: new Date().toISOString(), kind: x[0], key: x[1], data: x[2], deleted: !!x[3], synced: false }; });
+    evs.forEach(function (e) { events.push(e); });
+    mirrorSave();
+    idbPut(evs).then(function (ok) { if (!ok) toast('Stockage de secours uniquement'); });
     render(); scheduleSync(1500);
-    return ev;
   }
 
   /* ---------- synchro avec le Sheet de la compta ---------- */
+  /* Version de Code.gs, lue dans ses réponses. Un ancien script accuserait réception des nouvelles fiches sans les garder :
+     elles attendent donc sur le téléphone que le script soit mis à jour. */
+  function scriptVersion() { try { return Number(localStorage.getItem('compta-script')) || 0; } catch (e) { return 0; } }
+  function noterVersion(r) {
+    var avant = scriptVersion(); try { localStorage.setItem('compta-script', String(r.version || 0)); } catch (e) {}
+    if (r.version >= 4 && avant < 4 && events.some(function (e) { return !e.synced; })) scheduleSync(300);
+  }
+  function retenu(e) { return K.KINDS_V4.indexOf(e.kind) >= 0 && scriptVersion() < 4; }
+
   function scheduleSync(ms) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); }
   function sync() {
     cfgLoad();
     if (!cfg.url || !cfg.token || syncing) return Promise.resolve({ ok: false, reason: 'config' });
     syncing = true; renderSync();
-    var pend = events.filter(function (e) { return !e.synced; });
+    var pend = events.filter(function (e) { return !e.synced && !retenu(e); });
     var body = JSON.stringify({ token: cfg.token, events: pend.map(function (e) { return { id: e.id, ts: e.ts, kind: e.kind, key: e.key, data: e.data, deleted: e.deleted }; }) });
     return fetch(cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body, redirect: 'follow' })
       .then(function (r) { return r.json(); })
@@ -73,7 +84,11 @@
       .then(pull)
       .then(function () { return { ok: true }; })
       .catch(function (err) { return { ok: false, reason: String((err && err.message) || err) }; })
-      .then(function (res) { syncing = false; renderSync(); return res; });
+      .then(function (res) {
+        syncing = false; renderSync();
+        if (res.ok && events.some(function (e) { return !e.synced && !retenu(e); })) scheduleSync(1500);   // saisie faite pendant l'envoi
+        return res;
+      });
   }
   /* Le Sheet est la référence : on récupère tout ce que le téléphone n'a pas. */
   function pull() {
@@ -81,6 +96,7 @@
       .then(function (r) { return r.json(); })
       .then(function (r) {
         if (!r || !r.ok) throw new Error('Lecture du Sheet impossible.');
+        noterVersion(r);
         var added = K.mergeEvents(events, r.compta || []);
         if (!added.length) return;
         added.forEach(function (e) { e.synced = true; events.push(e); });
@@ -90,220 +106,403 @@
   }
 
   function renderSync() {
-    var pend = events.filter(function (e) { return !e.synced; }).length, b = $('cptSync');
-    if (!cfg.url || !cfg.token) { b.textContent = '⚠ Sauvegarde compta à configurer'; b.className = 'badge warn'; }
-    else if (syncing) { b.textContent = '⏳ Synchronisation…'; b.className = 'badge'; }
-    else if (pend) { b.textContent = '⏳ ' + pend + ' non envoyé(s)'; b.className = 'badge warn'; }
-    else { b.textContent = '✓ Sauvegardé'; b.className = 'badge'; }
+    var pend = events.filter(function (e) { return !e.synced; }).length, txt, warn = false;
+    if (!cfg.url || !cfg.token) { txt = 'À configurer'; warn = true; }
+    else if (syncing) txt = 'Synchronisation…';
+    else if (pend) { txt = pend + ' à envoyer'; warn = true; }
+    else txt = 'Sauvegardé';
+    $('cptSync').textContent = txt; $('cptSyncR').classList.toggle('warn', warn);
+    $('cptScript').hidden = !(cfg.url && cfg.token && events.some(function (e) { return !e.synced && retenu(e); }));
   }
 
   /* ---------- données dérivées ---------- */
   function state() { return K.computeState(events); }
-  function seasonsList() { return K.saisonsFrom(events, today()); }
-  function currentSeason() { return season || K.saisonOf(today()); }
+  function currentSeason() { return UI.season || K.saisonOf(today()); }
+  function find(list, id) { return list.filter(function (x) { return x.id === id; })[0]; }
+  var MOIS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
+  function nomMois(k) { return MOIS[Number(k.slice(5, 7)) - 1] + ' ' + k.slice(0, 4); }
 
   /* ---------- rendu ---------- */
+  /* Lignes de la saison, de la plus récente à la plus ancienne : opérations et dépôts d'espèces. */
+  function lignesSaison(st, s) {
+    return st.ops.concat(st.transferts).filter(function (o) { return K.inSaison(o, s); })
+      .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (a.id < b.id ? 1 : -1); });
+  }
+  /* marques : { verif: afficher « à vérifier », doublons: { id: autre } } */
+  function opRow(o, marques) {
+    var tr = o.sens === 'transfert', att = K.enAttente(o), notes = [tr ? 'caisse vers banque' : (o.mode || '') + (att ? ' en attente' : '')];
+    if (marques.verif && K.aVerifier(o)) notes.push('à vérifier');
+    if (marques.doublons[o.id]) notes.push('doublon probable');
+    return '<button type="button" class="row' + (att || notes.length > 1 ? ' chk' : '') + '" data-op="' + esc(o.id) + '"><span class="ic">' + UI.icon(o.mode) + '</span>' +
+      '<span><span class="t">' + esc(o.libelle) + '</span><span class="s">' + jour(o.date) + ', ' + esc(notes.join(', ')) + '</span></span>' +
+      '<span class="a' + (o.sens === 'recette' ? ' in' : '') + '">' + (tr ? eur(o.montant) : signe(o.sens === 'recette' ? o.montant : -o.montant)) + '</span></button>';
+  }
+
   function render() {
-    if (!root) return;
-    var st = state(), s = currentSeason(), bornes = K.saisonBounds(s), t = K.totals(st, s), c = K.caisse(st, bornes.fin < today() ? bornes.fin : today());
-    var mem = K.membresSaison(st, s);
-    $('cptSeason').innerHTML = seasonsList().map(function (x) { return '<option value="' + x + '"' + (x === s ? ' selected' : '') + '>' + x + '</option>'; }).join('');
-    function k(v, l) { return '<div class="kpi"><b>' + v + '</b><span>' + l + '</span></div>'; }
-    $('cptKpis').innerHTML =
-      k(eur(t.recettes), 'recettes') + k(eur(t.depenses), 'dépenses') + k(eur(t.resultat), 'résultat') + k(eur(t.chequesAttente), 'chèques en attente') +
-      k(eur(c.solde), 'caisse espèces (calculée)') + k(c.comptage ? eur(c.comptage.montant) : '–', 'caisse comptée') +
-      k(mem.payes + ' / ' + mem.total, 'membres à jour');
+    if (!ready || UI.tab !== 'compta') return;
+    var s = UI.refreshSeasons(), st = state(), view = mod.view, ops = lignesSaison(st, s);
+    var marques = { verif: !!st.depart, doublons: K.doublons(ops) };
+    $('heroCompta').innerHTML = view === 'home' ? heroHome(st, s, ops) : '<h1>' + (view === 'ops' ? 'Opérations' : 'Stats') + '</h1>';
+    if (view === 'home') renderHome(st, s, ops, marques);
+    else if (view === 'ops') renderOps(st, ops, marques);
+    else renderStats(st, s);
+  }
+  /* Date d'arrêt des soldes : aujourd'hui, ou la fin de la saison affichée si elle est passée. */
+  function arret(s) { var fin = K.saisonBounds(s).fin; return fin < today() ? fin : today(); }
 
-    function bloc(titre, obj) {
-      var cles = Object.keys(obj).sort();
-      return '<div class="sub" style="margin:8px 0 2px"><b>' + titre + '</b></div>' + (cles.length ? cles.map(function (x) { return '<div class="hist"><span>' + esc(x) + '</span><b>' + eur(obj[x]) + '</b></div>'; }).join('') : '<div class="empty">Rien cette saison.</div>');
-    }
-    var cats = K.parCategorie(st, s);
-    $('cptCats').innerHTML = bloc('Recettes', cats.recettes) + bloc('Dépenses', cats.depenses);
+  function heroHome(st, s, ops) {
+    var at = arret(s), b = K.banque(st, at), n = ops.filter(K.aVerifier).length;
+    if (b == null) return '<div class="hero-big"><div class="l">Résultat de la saison</div><div class="v">' + signe(K.totals(st, s).resultat) + '</div><button type="button" class="hero-link" id="heroDepart" style="margin-top:8px">Indiquer le solde en banque de départ</button></div>';
+    return '<div class="hero-big"><div class="l">En banque' + (at < today() ? ' au ' + fmtDate(at) : '') + '</div><div class="v">' + (b < 0 ? '−' : '') + eur(Math.abs(b)) + '</div>' +
+      (at <= st.depart.date ? '<button type="button" class="hero-link" id="heroDepart" style="margin-top:8px">Solde de départ, lu sur le relevé</button></div>' :
+      '<button type="button" class="hero-link" id="heroVerif" style="margin-top:8px">' + (n ? plur(n, 'opération') + ' à vérifier' : 'Tout est vérifié sur les relevés') + '</button></div>');
+  }
 
-    var ops = st.ops.filter(function (o) { return K.inSaison(o, s); }).reverse();
-    $('cptOpsN').textContent = '(' + ops.length + ')';
-    $('cptOps').innerHTML = ops.length ? ops.map(function (o) {
-      var att = K.enAttente(o), plus = o.sens === 'recette';
-      var tags = '<span class="sub">' + esc(o.categorie) + ' · ' + esc(o.mode || '') + '</span>' + (att ? ' <span class="tag warn">chèque en attente</span>' : '');
-      var btns = o.auto ? '<span class="sub">Cotisation : à modifier dans « Membres »</span>' :
-        (att ? '<button class="small primary" data-cact="encaisse" data-id="' + esc(o.id) + '">Encaissé</button>' : '') +
-        '<button class="small" data-cact="edit-op" data-id="' + esc(o.id) + '">Modifier</button>' +
-        '<button class="small" data-cact="del-op" data-id="' + esc(o.id) + '">' + (pendingDel === 'op:' + o.id ? 'Confirmer' : 'Supprimer') + '</button>';
-      return '<div class="item cpt"><div class="d">' + fmtDate(o.date) + '</div><div><b>' + esc(o.libelle) + '</b><div>' + tags + '</div></div>' +
-        '<div class="amt ' + o.sens + '">' + (plus ? '+' : '−') + eur(o.montant) + '</div>' +
-        '<div class="acts" style="grid-column:1/-1">' + btns + '</div></div>';
-    }).join('') : '<div class="empty">Aucune opération.</div>';
-
-    var mm = st.membres.filter(function (m) { return m.saison === s; });
-    var rec = K.aReconduire(st, s);
-    $('cptReconduire').hidden = !rec.length;
-    $('cptReconduire').textContent = 'Reconduire ' + rec.length + ' membre' + (rec.length > 1 ? 's' : '') + ' de la saison précédente';
-    $('cptMembres').innerHTML = mm.length ? mm.map(function (m) {
-      var conf = pendingDel === 'mb:' + m.id;
-      return '<div class="mb"><div class="mb-top"><div class="n">' + esc(m.prenom) + '</div>' +
-        '<div class="r"><span class="tag' + (m.paye ? '' : ' warn') + '">' + (m.paye ? 'à jour' : 'non payé') + '</span>' +
-        (m.paye ? '<span class="sub">' + eur(m.montant) + ' · ' + esc(m.mode || '') + '</span>' : '') + '</div></div>' +
-        '<div class="acts">' +
-        '<button class="small" data-cact="toggle-membre" data-id="' + esc(m.id) + '">' + (m.paye ? 'Non payé' : 'Payé') + '</button>' +
-        '<button class="small" data-cact="rename-membre" data-id="' + esc(m.id) + '">Renommer</button>' +
-        '<button class="small' + (conf ? ' danger' : '') + '" data-cact="del-membre" data-id="' + esc(m.id) + '">' + (conf ? 'Confirmer ?' : 'Supprimer') + '</button></div></div>';
-    }).join('') : '<div class="empty">Aucun membre pour cette saison.</div>';
-
+  function renderHome(st, s, ops, marques) {
+    var t = K.totals(st, s), max = Math.max(t.recettes, t.depenses, 1);
+    var c = K.caisse(st, arret(s)), mem = K.membresSaison(st, s);
+    function flux(id, v, sg) { var b = $(id); b.querySelector('b').textContent = (v ? sg : '') + eur(v); b.querySelector('i').style.width = v / max * 100 + '%'; }
+    flux('cptRec', t.recettes, '+'); flux('cptDep', t.depenses, '−');
+    $('cptRes').hidden = !st.depart; $('cptRes').querySelector('b').textContent = signe(t.resultat);
+    var nAtt = ops.filter(K.enAttente).length, nDbl = Object.keys(marques.doublons).length, r = st.releves[st.releves.length - 1], cmp = r && (s === UI.saisonEnCours() || s === K.saisonOf(r.date)) && K.comparerReleve(st, r);
+    function alerte(id, txt, v) { return '<button type="button" class="line alert" data-alert="' + id + '"><span>' + txt + '</span><b>' + v + '</b></button>'; }
+    $('cptAlerts').innerHTML = (nAtt ? alerte('attente', nAtt > 1 ? nAtt + ' chèques à encaisser' : '1 chèque à encaisser', eur(t.chequesAttente)) : '') +
+      (cmp && cmp.ecart ? alerte('releve', 'Écart avec le relevé du ' + fmtDate(cmp.date), signe(cmp.ecart)) : '') +
+      (nDbl ? alerte('doublon', 'Doublon probable', 'Voir') : '');
+    $('cptCaisse').querySelector('b').textContent = eur(c.solde);
+    $('cptLast').innerHTML = ops.slice(0, 3).map(function (o) { return opRow(o, marques); }).join('') || '<p class="empty" style="margin:8px 0 14px">Aucune opération cette saison. Touchez + pour commencer.</p>';
+    renderMembres(st, s, mem);
     renderSync();
   }
 
-  /* ---------- formulaires ---------- */
-  var sensOp = 'depense', editingOp = null;
+  function renderMembres(st, s, mem) {
+    var mm = st.membres.filter(function (m) { return m.saison === s; });
+    var du = mm.filter(function (m) { return !m.paye; }), ok = mm.filter(function (m) { return m.paye; }), rec = K.aReconduire(st, s);
+    $('cptMbN').textContent = mem.total ? mem.payes + ' sur ' + mem.total + ' à jour' : 'aucun';
+    $('cptMembres').innerHTML =
+      (du.length ? '<p class="note" style="margin:0">Cotisations à recevoir</p>' + du.map(function (m) {
+        return '<div class="mb"><button type="button" data-mb="' + esc(m.id) + '">' + esc(m.prenom) + '</button><button type="button" class="pill" data-pay="' + esc(m.id) + '" aria-label="' + esc(m.prenom) + ' a payé">A payé</button></div>';
+      }).join('') : (mm.length ? '<p class="note" style="margin:0">Tous les membres sont à jour.</p>' : '')) +
+      (ok.length ? '<button type="button" class="link" id="cptPaid" aria-expanded="' + showPaid + '">' + (showPaid ? 'Masquer' : 'Voir') + ' ' + (ok.length > 1 ? 'les ' + ok.length + ' membres' : 'le membre') + ' à jour</button>' : '') +
+      (showPaid ? ok.map(function (m) {
+        return '<div class="mb"><button type="button" data-mb="' + esc(m.id) + '">' + esc(m.prenom) + '</button><span class="s">' + eur(m.montant) + ', ' + esc(m.mode || '') + (m.date ? ', ' + jour(m.date) : '') + '</span></div>';
+      }).join('') : '');
+    $('cptReconduire').hidden = !rec.length;
+    $('cptReconduire').textContent = 'Reconduire ' + plur(rec.length, 'membre') + ' de la saison précédente';
+  }
 
-  function fillForms() {
-    $('cOpDate').value = today(); $('cCmDate').value = today();
-    $('cOpMode').innerHTML = K.MODES.map(function (c) { return '<option>' + c + '</option>'; }).join('');
-    $('cMbMode').innerHTML = K.MODES.map(function (c) { return '<option>' + c + '</option>'; }).join('');
-    $('cMbMontant').value = K.COTISATION_DEFAUT;
-    fillCats(sensOp);
-  }
-  function fillCats(sens, choisie) {
-    var list = (sens === 'recette' ? K.CATEGORIES_RECETTES : K.CATEGORIES_DEPENSES).slice();
-    if (choisie && list.indexOf(choisie) < 0) list.push(choisie);   // ancienne catégorie conservée à la modification
-    $('cOpCat').innerHTML = list.map(function (c) { return '<option' + (c === choisie ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
-  }
-  function showErr(id, list) { var m = $(id); m.innerHTML = list.map(esc).join('<br>'); m.hidden = !list.length; }
-  function num(id) { var v = String($(id).value).replace(',', '.'); return v === '' ? NaN : Number(v); }
-  function handleSubmit(form, fn) { form.addEventListener('submit', function (e) { e.preventDefault(); fn(); }); }
+  function renderOps(st, ops, marques) {
+    $('cptFilters').innerHTML = [['', 'Tout'], ['recette', 'Recettes'], ['depense', 'Dépenses'], ['verif', 'À vérifier']].map(function (f) {
+      return '<button type="button" data-f="' + f[0] + '" aria-pressed="' + ((F.averif ? 'verif' : F.sens) === f[0]) + '">' + f[1] + '</button>';
+    }).join('');
+    function options(id, tout, liste, val) {
+      $(id).innerHTML = '<option value="">' + tout + '</option>' + liste.map(function (x) { return '<option' + (x === val ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('');
+    }
+    var cats = K.CATEGORIES_RECETTES.concat(K.CATEGORIES_DEPENSES);
+    ops.forEach(function (o) { if (cats.indexOf(o.categorie) < 0) cats.push(o.categorie); });
+    options('cptFMode', 'Tous les modes', K.MODES, F.mode); options('cptFCat', 'Toutes catégories', cats, F.categorie);
+    if (F.mode || F.categorie) { $('cptMoreBox').hidden = false; $('cptMore').setAttribute('data-on', ''); } else $('cptMore').removeAttribute('data-on');
+    $('cptMore').setAttribute('aria-expanded', String(!$('cptMoreBox').hidden));
+    if (document.activeElement !== $('cptQ')) $('cptQ').value = F.q;
 
-  /* Données enregistrées d'une opération (sans les champs calculés). */
-  function dataOp(o) {
-    return { date: o.date, sens: o.sens, libelle: o.libelle, montant: o.montant, categorie: o.categorie, mode: o.mode, pointe: !!o.pointe };
+    var vus = K.filtrer(ops.map(function (o) { return marques.doublons[o.id] ? Object.assign({ note: 'doublon probable' }, o) : o; }), F), mois = [];
+    $('cptNb').textContent = plur(vus.length, 'opération'); $('cptSum').textContent = signe(K.somme(vus));
+    vus.forEach(function (o) { var k = o.date.slice(0, 7); if (mois.indexOf(k) < 0) mois.push(k); });
+    $('cptOps').innerHTML = mois.map(function (k) {
+      var l = vus.filter(function (o) { return o.date.slice(0, 7) === k; });
+      return '<div class="grp"><h2>' + nomMois(k) + '</h2><span>' + signe(K.somme(l)) + '</span></div>' + l.map(function (o) { return opRow(o, marques); }).join('');
+    }).join('') || '<p class="empty">' + (F.averif && !F.q && !F.mode && !F.categorie ? 'Rien à vérifier : tout a été vu sur les relevés.' : ops.length ? 'Aucune opération ne correspond. Changez de filtre ou effacez la recherche.' : 'Aucune opération cette saison.') + '</p>';
+    $('cptReleve').hidden = !F.averif;
   }
+
+  function moisCourt(k) { var m = nomMois(k).split(' ')[0]; return m.length > 4 ? { Septembre: 'Sept.', Janvier: 'Janv.', 'Février': 'Févr.', Juillet: 'Juil.' }[m] || m.slice(0, 3) + '.' : m; }
+  function rond(n) { return (n < 0 ? '−' : '') + Math.abs(Math.round(n)).toLocaleString('fr-FR') + ' €'; }
+
+  /* Courbe du solde en fin de mois. Au-delà de 6 points, seuls le premier, le dernier, le plus haut et le plus bas portent leur montant. */
+  function courbe(pts) {
+    var v = pts.map(function (p) { return p.v; }), hi = Math.max.apply(null, v.concat([1])), lo = Math.min.apply(null, v.concat([0])), n = pts.length, peu = n <= 6;
+    function y(x) { return Math.round(122 - (x - lo) / (hi - lo) * 92); }
+    pts.forEach(function (p, i) { p.x = n > 1 ? Math.round(28 + i * 294 / (n - 1)) : 175; p.y = y(p.v); });
+    var der = n - 1, montres = [0, der, v.indexOf(hi), v.indexOf(Math.min.apply(null, v))].filter(function (i, k, l) {
+      return i >= 0 && l.indexOf(i) === k && (i === 0 || i === der || (i > 1 && i < der - 1));
+    }).filter(function (i, k, l) { return k < 3 || Math.abs(i - l[2]) > 1; });
+    var ligne = 'M' + pts.map(function (p) { return p.x + ' ' + p.y; }).join('L');
+    return '<svg class="courbe" role="img" aria-label="Solde en banque en fin de mois : ' + esc(pts.map(function (p) { return p.nom + ' ' + rond(p.v); }).join(', ')) + '" viewBox="0 0 350 150">' +
+      '<path class="axe" d="M0 ' + y(0) + 'H350"/><path class="aire" d="' + ligne + 'L' + pts[der].x + ' ' + y(0) + 'L' + pts[0].x + ' ' + y(0) + 'Z"/><path class="trait" d="' + ligne + '"/>' +
+      pts.map(function (p, i) {
+        return '<circle cx="' + p.x + '" cy="' + p.y + '" r="' + (peu ? 4.5 : 3) + '"/>' + (peu || montres.indexOf(i) >= 0 ? '<text class="v" x="' + p.x + '" y="' + (!peu && i && i < der && p.v < pts[i - 1].v && p.y < 108 ? p.y + 19 : p.y - 11) + '">' + rond(p.v) + '</text>' : '') +
+          '<text x="' + p.x + '" y="142">' + (peu ? moisCourt(p.k) : p.nom.charAt(0)) + '</text>';
+      }).join('') + '</svg>';
+  }
+
+  function renderStats(st, s) {
+    var at = arret(s), mois = K.parMois(st, s, at), titre = '<h2 class="st">Solde en banque, fin de mois</h2>', html = '';
+    if (!st.depart) html = titre + '<button type="button" class="link" id="stDepart">Indiquer le solde en banque de départ</button>';
+    else {
+      var debut = K.addDays(K.saisonBounds(s).debut, -1), k0 = debut.slice(0, 7), b0 = K.banque(st, debut);
+      var pts = [{ k: k0, v: b0 }].concat(mois.filter(function (m) { return m.mois > k0; }).map(function (m) { return { k: m.mois, v: m.banque }; })).filter(function (p) { return p.v != null; }).map(function (p) { p.nom = nomMois(p.k); return p; });
+      if (pts.length > 1) html = titre + courbe(pts);   // rien à tracer avant le solde de départ
+    }
+    var max = Math.max.apply(null, mois.map(function (m) { return Math.max(m.recettes, m.depenses); }).concat([1]));
+    function barre(v, cls) { return '<span class="b"><i class="' + cls + '" style="width:' + v / max * 68 + '%"></i>' + eur(v) + '</span>'; }
+    html += '<h2 class="st" style="margin-bottom:10px">Mois par mois</h2>' + mois.map(function (m) {
+      return '<button type="button" class="mois" data-mois="' + nomMois(m.mois).toLowerCase() + '" aria-label="' + nomMois(m.mois) + ' : recettes ' + eur(m.recettes) + ', dépenses ' + eur(m.depenses) + '"><span>' + moisCourt(m.mois) + '</span><span>' + barre(m.recettes, '') + barre(m.depenses, 'out') + '</span></button>';
+    }).join('') + '<div class="leg"><span><i></i>Recettes</span><span><i class="out"></i>Dépenses</span></div>';
+
+    var cats = K.parCategorie(st, s);
+    function bloc(titre, obj, cls, sens) {
+      var cles = Object.keys(obj).sort(function (a, b) { return obj[b] - obj[a]; }), tot = cles.reduce(function (t, c) { return t + obj[c]; }, 0) || 1;
+      return '<h2 class="st">' + titre + '</h2>' + (cles.map(function (c) {
+        return '<button type="button" class="cat ' + cls + '" data-cat="' + esc(c) + '" data-sens="' + sens + '"><span><span>' + esc(c) + '</span><b>' + eur(obj[c]) + '</b></span><i><i style="width:' + Math.max(1, obj[c] / tot * 100) + '%"></i></i></button>';
+      }).join('') || '<p class="note">Rien cette saison.</p>');
+    }
+    html += bloc('Où va l\'argent', cats.depenses, 'out', 'depense') + bloc('D\'où vient l\'argent', cats.recettes, 'in', 'recette');
+
+    var t = K.totals(st, s), av = K.memeDateAvant(st, s, at), partiel = at < K.saisonBounds(s).fin;
+    var cols = (!av ? [] : partiel ? [[av.saison, 'entière', av.entiere], [av.saison, 'au ' + jour(av.date), av.aDate]] : [[av.saison, '', av.entiere]]).concat([[s, partiel ? 'au ' + jour(at) : '', t]]);
+    html += '<h2 class="st">' + (av ? 'D\'une saison à l\'autre' : 'Totaux de la saison') + '</h2><table class="cmp"><thead><tr><td></td>' + cols.map(function (c) { return '<th scope="col">' + c[0] + (c[1] ? '<br>' + c[1] : '') + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      [['Recettes', 'recettes', eur], ['Dépenses', 'depenses', eur], ['Résultat', 'resultat', signe]].map(function (l) {
+        return '<tr><th scope="row">' + l[0] + '</th>' + cols.map(function (c) { return '<td>' + l[2](c[2][l[1]]) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table>';
+    $('cptStats').innerHTML = html;
+  }
+
+  /* ---------- fiches ---------- */
+  function lireMontant(v) { v = String(v).replace(/[\s€]/g, '').replace(',', '.'); return v === '' ? NaN : Math.round(Number(v) * 100) / 100; }
+  function ecrireMontant(n) { return Number(n) > 0 ? Number(n).toFixed(2).replace('.', ',') : ''; }
+  var MODES_BTN = K.MODES.map(function (m) { return [m, m.charAt(0).toUpperCase() + m.slice(1), m]; });
+  function champMontant(label, v) {
+    return '<label class="amt-l" for="shAmt">' + label + '</label><input id="shAmt" class="amt" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + ecrireMontant(v) + '">';
+  }
+  function champDate(v) { return '<div><label class="lab" for="shDate">Date</label><input id="shDate" class="f" type="date" value="' + esc(v) + '"></div>'; }
+  function champCoche(id, label, on) { return '<label class="check" id="' + id + 'L"><span>' + label + '</span><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '></label>'; }
+  var FIN = '<div class="err" id="shErr" aria-live="polite"></div><button type="submit" class="save">Enregistrer</button>';
+  function erreurs(list) { $('shErr').innerHTML = list.map(esc).join('<br>'); if (list.length) $('shErr').scrollIntoView({ block: 'nearest' }); return list.length > 0; }
+  function histo(kind, key) {
+    var l = K.corrections(events, kind, key);
+    return l.length < 2 ? '' : '<details class="histo"><summary>' + plur(l.length - 1, 'correction') + '</summary>' + l.map(function (c) {
+      return '<p>' + new Date(c.ts).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' : ' + esc(c.texte) + '</p>';
+    }).join('') + '</details>';
+  }
+  function onSubmit(fn) { $('shForm').addEventListener('submit', function (e) { e.preventDefault(); fn(); }); }
+
   /* Écrit une opération modifiée. Une ancienne fiche « chèque » ou « espèces » est remplacée par une opération. */
   function ecrireOp(o, data) {
     var key = o.id;
     if (o.legacy) { record(o.legacy, o.id, { date: o.date }, true); key = newId(); }
     record('op', key, data);
   }
-  function resetOpForm() {
-    editingOp = null;
-    $('cOpLib').value = ''; $('cOpMontant').value = ''; $('cOpDate').value = today();
-    $('cOpSave').textContent = 'Enregistrer'; $('cOpCancel').hidden = true;
-    fillCats(sensOp);
-  }
-  function startEditOp(o) {
-    editingOp = o.id;
-    switchTab('op'); setSens(o.sens, o.categorie);
-    $('cOpDate').value = o.date; $('cOpLib').value = o.libelle; $('cOpMontant').value = o.montant; $('cOpMode').value = o.mode || 'virement';
-    $('cOpSave').textContent = 'Enregistrer la modification'; $('cOpCancel').hidden = false;
-    showErr('cOpErr', []);
-    $('fOp').scrollIntoView({ block: 'center' });
+
+  function noteDoublon(d) { return d ? '<p class="note warn" style="margin-top:4px">Doublon probable avec « ' + esc(d.libelle) + ' » du ' + fmtDate(d.date) + ', même montant.</p>' : ''; }
+
+  /* Ajouter ou modifier une recette ou une dépense. */
+  function opSheet(o, doublon) {
+    UI.sheet(o ? 'Modifier' : 'Ajouter',
+      '<form id="shForm" novalidate autocomplete="off">' + noteDoublon(doublon) + '<div class="seg" id="shSens">' + UI.buttons([['depense', 'Dépense'], ['recette', 'Recette']]) + '</div>' +
+      champMontant('Montant en euros', o && o.montant) +
+      '<label class="lab" for="shLib" style="margin-top:6px">Description</label><input id="shLib" class="f" maxlength="80" placeholder="Tubes de volants, subvention…" value="' + esc(o ? o.libelle : '') + '">' +
+      '<div class="lab">Payé par</div><div class="modes" id="shMode">' + UI.buttons(MODES_BTN) + '</div>' +
+      '<div class="pair"><div><label class="lab" for="shCat">Catégorie</label><select id="shCat" class="f"></select></div>' + champDate(o ? o.date : today()) + '</div>' +
+      champCoche('shEnc', 'Chèque encaissé', o && o.pointe) + champCoche('shVu', 'Vu sur le relevé de banque', o && o.verifie) + FIN +
+      (o ? '<button type="button" class="del" id="shDel">Supprimer</button>' + histo(o.legacy || 'op', o.id) : '') + '</form>');
+    function maj() { $('shEncL').hidden = !(sens.get() === 'recette' && mode.get() === 'chèque'); $('shVuL').hidden = mode.get() === 'espèces'; }
+    $('shVu').addEventListener('change', function () { if (this.checked) $('shEnc').checked = true; });   // vu sur le relevé = encaissé
+    function cats(choisie) {
+      var list = (sens.get() === 'recette' ? K.CATEGORIES_RECETTES : K.CATEGORIES_DEPENSES).slice();
+      if (choisie && list.indexOf(choisie) < 0) list.push(choisie);   // ancienne catégorie conservée à la modification
+      $('shCat').innerHTML = list.map(function (c) { return '<option' + (c === choisie ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
+    }
+    /* Nouvelle saisie : une dépense part en chèque (l'usage du club) ; pour une recette, le mode est à choisir, pour ne pas se tromper. */
+    var sens = UI.choice($('shSens'), function (v) { cats(); if (!o) mode.set(v === 'depense' ? 'chèque' : null); maj(); });
+    var mode = UI.choice($('shMode'), maj);
+    sens.set(o ? o.sens : 'depense'); mode.set(o ? o.mode : 'chèque'); cats(o && o.categorie); maj();
+    if (!o) $('shAmt').focus();
+    onSubmit(function () {
+      var cheque = sens.get() === 'recette' && mode.get() === 'chèque';
+      var d = { date: $('shDate').value, sens: sens.get(), libelle: $('shLib').value.trim(), montant: lireMontant($('shAmt').value), categorie: $('shCat').value, mode: mode.get(), pointe: cheque ? $('shEnc').checked : true };
+      d.verifie = $('shVu').checked && d.mode !== 'espèces' && d.pointe;
+      if (erreurs(K.validateOp(d, today()).errors)) return;
+      UI.closeSheet();
+      if (o) ecrireOp(o, d); else record('op', newId(), d);
+      toast(o ? 'Opération modifiée' : d.pointe ? 'Opération enregistrée' : 'Chèque enregistré, en attente');
+    });
+    if (o) UI.confirmTwice($('shDel'), function () {
+      UI.closeSheet(); record(o.legacy || 'op', o.id, o.legacy ? { date: o.date } : K.opData(o), true); toast('Opération supprimée');
+    });
   }
 
-  /* ---------- montage ---------- */
-  function mountMarkup() {
-    root.innerHTML =
-      '<div class="cpt-head"><div><h1 style="font-size:20px;margin:0">💶 Compta</h1><div class="sub">Accès réservé à la trésorerie</div></div>' +
-      '<div style="display:flex;gap:8px;align-items:center"><select id="cptSeason" class="sel" aria-label="Saison"></select><button id="cptSync" class="badge" type="button">…</button></div></div>' +
-      '<div class="card"><h2>Bilan de la saison</h2><div class="kpis" id="cptKpis"></div>' +
-      '<div class="btns"><button class="small" id="cptCount" type="button">Compter la caisse</button><button class="small" id="cptCsv" type="button">Exporter le récap (CSV, pour l\'AG)</button></div></div>' +
-      '<div class="card"><h2>Ajouter</h2>' +
-      '<div class="tabbar2" role="tablist">' +
-      '<button class="seg on" data-ctab="op" type="button">Recette / dépense</button>' +
-      '<button class="seg" data-ctab="mb" type="button">Membre</button></div>' +
-      '<form id="fOp" data-cform="op"><div class="seg2"><button type="button" class="seg2b on" data-sens="depense">Dépense</button><button type="button" class="seg2b" data-sens="recette">Recette</button></div>' +
-      '<label>Date</label><input id="cOpDate" type="date"><label>Description</label><input id="cOpLib" maxlength="80" placeholder="ex. 4 tubes Badmania, subvention mairie">' +
-      '<label>Montant (€)</label><input id="cOpMontant" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0,00">' +
-      '<label>Catégorie</label><select id="cOpCat"></select><label>Mode de paiement</label><select id="cOpMode"></select>' +
-      '<div class="hint">Un chèque reçu reste « en attente » (hors recettes) jusqu\'au bouton « Encaissé ».</div>' +
-      '<div style="display:flex;gap:8px;margin-top:12px"><button class="primary" id="cOpSave" type="submit" style="flex:1">Enregistrer</button><button type="button" id="cOpCancel" hidden>Annuler</button></div><div id="cOpErr" class="msg" hidden></div></form>' +
-      '<form id="fCm" data-cform="cm" hidden><label>Date du comptage</label><input id="cCmDate" type="date"><label>Montant compté dans la caisse (€)</label><input id="cCmMontant" type="number" inputmode="decimal" step="0.01" min="0">' +
-      '<button class="primary" type="submit">Enregistrer le comptage</button><div id="cCmErr" class="msg" hidden></div></form>' +
-      '<form id="fMb" data-cform="mb" hidden><label>Prénom (un seul) + initiale du nom si besoin</label><input id="cMbPrenom" maxlength="24" placeholder="ex. Marie B.">' +
-      '<label>Saison</label><select id="cMbSaison"></select><label>Mode de paiement</label><select id="cMbMode"></select>' +
-      '<label>Montant payé (€)</label><input id="cMbMontant" type="number" inputmode="decimal" step="0.01" min="0"><label><input id="cMbPaye" type="checkbox" checked style="width:auto;min-height:0"> Cotisation payée</label>' +
-      '<button class="primary" type="submit">Ajouter le membre</button><div id="cMbErr" class="msg" hidden></div></form></div>' +
-      '<details class="card"><summary>Opérations de la saison <span class="count" id="cptOpsN"></span></summary><div id="cptOps" style="margin-top:8px"></div></details>' +
-      '<details class="card" open><summary>Membres</summary><div class="note">Prénoms (avec l&#39;initiale du nom si besoin). Une cotisation payée est comptée automatiquement en recette « Adhésions » : ne la saisissez pas une seconde fois.</div>' +
-      '<div class="btns"><button class="small" id="cptReconduire" type="button" hidden></button></div><div id="cptMembres" style="margin-top:8px"></div></details>' +
-      '<details class="card"><summary>Totaux par catégorie</summary><div id="cptCats" style="margin-top:8px"></div></details>' +
-      '<div class="card"><h2>Sauvegarde</h2><div class="note">La compta utilise la même connexion que les volants (menu « Sauvegarde et sécurité »). <span id="cptNote"></span></div>' +
-      '<div class="btns"><button class="small" id="cptExport" type="button">Exporter (JSON)</button><button class="small" id="cptImport" type="button">Importer…</button></div>' +
-      '<input id="cptFile" type="file" accept=".json,application/json" hidden><div id="cptImportMsg" class="note" role="status"></div></div>' +
-      '<div id="cptToast" class="toast"></div>';
+  /* Ajouter ou modifier un membre et sa cotisation (qui crée la recette « Adhésions »). */
+  function membreSheet(m, payer, doublon) {
+    var s = m ? m.saison : currentSeason(), dejaPaye = !!(m && m.paye);
+    UI.sheet(m ? 'Cotisation' : 'Ajouter un membre',
+      '<form id="shForm" novalidate autocomplete="off">' + noteDoublon(doublon) + '<label class="lab" for="shNom">Prénom, avec l\'initiale du nom si besoin</label><input id="shNom" class="f" maxlength="24" placeholder="Marie B." value="' + esc(m ? m.prenom : '') + '">' +
+      champCoche('shPaye', 'Cotisation ' + s + ' payée', dejaPaye || payer || !m) +
+      '<div id="shPaid">' + champMontant('Montant en euros', (m && Number(m.montant)) || K.COTISATION_DEFAUT) +
+      '<div class="lab">Payé par</div><div class="modes" id="shMode">' + UI.buttons(MODES_BTN) + '</div>' + champDate(dejaPaye ? m.date || '' : today()) + champCoche('shVu', 'Vu sur le relevé de banque', dejaPaye && m.verifie) + '</div>' + FIN +
+      (m ? '<button type="button" class="del" id="shDel">Supprimer le membre</button>' + histo('membre', m.id) : '') + '</form>');
+    function vu() { $('shVuL').hidden = mode.get() === 'espèces'; }
+    var mode = UI.choice($('shMode'), vu);
+    if (dejaPaye) { mode.set(m.mode); vu(); }   // nouveau paiement : le mode n'est jamais supposé, il se choisit
+    function maj() { $('shPaid').hidden = !$('shPaye').checked; }
+    $('shPaye').addEventListener('change', maj); maj();
+    if (!m) $('shNom').focus();
+    onSubmit(function () {
+      var paye = $('shPaye').checked, d = K.membreData(m || { saison: s, mode: 'virement', montant: K.COTISATION_DEFAUT, date: today() });
+      d.prenom = $('shNom').value.trim(); d.paye = paye; d.verifie = paye && $('shVu').checked && mode.get() !== 'espèces';
+      var err = [];
+      if (paye) {
+        d.montant = lireMontant($('shAmt').value); d.date = $('shDate').value;
+        if (mode.get()) d.mode = mode.get(); else err.push('Choisissez le mode de paiement.');
+        if (!K.validDate(d.date, today())) err.push('Date invalide (à partir du 01/09/2025, pas dans le futur).');
+      }
+      if (erreurs(K.validateMembre(d).errors.concat(err))) return;
+      UI.closeSheet(); record('membre', m ? m.id : newId(), d);
+      toast(!m ? 'Membre ajouté' : paye ? (dejaPaye ? 'Cotisation modifiée' : 'Cotisation enregistrée') : 'Membre modifié');
+    });
+    if (m) UI.confirmTwice($('shDel'), function () { UI.closeSheet(); record('membre', m.id, K.membreData(m), true); toast('Membre supprimé'); });
   }
+
+  /* La caisse : la compter, ou déposer des espèces en banque. t = dépôt à modifier. */
+  function caisseSheet(t) {
+    var c = K.caisse(state(), today()), act = null;
+    UI.sheet(t ? 'Dépôt en banque' : 'Caisse',
+      '<form id="shForm" novalidate autocomplete="off">' + (t ? '' : '<div class="seg" id="shAct">' + UI.buttons([['compter', 'Compter'], ['deposer', 'Déposer en banque']]) + '</div>') +
+      '<p class="note" id="shNote" style="margin-top:12px"></p><label class="amt-l" for="shAmt" id="shAmtL"></label><input id="shAmt" class="amt" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + ecrireMontant(t && t.montant) + '">' +
+      champDate(t ? t.date : today()) + champCoche('shVu', 'Vu sur le relevé de banque', t && t.verifie) + FIN +
+      (t ? '<button type="button" class="del" id="shDel">Supprimer</button>' + histo('transfert', t.id.slice(2)) : '') + '</form>');
+    function maj(v) {
+      act = v;
+      var dep = v === 'deposer';
+      $('shVuL').hidden = !dep;
+      $('shAmtL').textContent = dep ? 'Montant déposé en euros' : 'Montant compté en euros';
+      $('shNote').textContent = dep ? 'L\'argent passe de la caisse à la banque : ni recette, ni dépense. ' + (t ? '' : 'Dans la caisse : ' + eur(c.solde) + '.')
+        : 'D\'après l\'appli, il y a ' + eur(c.solde) + ' dans la caisse.' + (c.comptage ? ' Dernier comptage : ' + eur(c.comptage.montant) + ' le ' + fmtDate(c.comptage.date) + '.' : '') + ' La caisse repart du montant que vous comptez.';
+    }
+    if (!t) UI.choice($('shAct'), maj).set('compter');
+    maj(t ? 'deposer' : 'compter');
+    if (!t) $('shAmt').focus();
+    onSubmit(function () {
+      var dep = act === 'deposer', d = { date: $('shDate').value, montant: lireMontant($('shAmt').value) };
+      if (erreurs((dep ? K.validateTransfert : K.validateComptage)(d, today()).errors)) return;
+      if (dep) d.verifie = $('shVu').checked;
+      UI.closeSheet(); record(dep ? 'transfert' : 'comptage', t ? t.id.slice(2) : newId(), d);
+      toast(!dep ? 'Comptage enregistré' : t ? 'Dépôt modifié' : 'Dépôt en banque enregistré');
+    });
+    if (t) UI.confirmTwice($('shDel'), function () {
+      UI.closeSheet(); record('transfert', t.id.slice(2), { date: t.date, montant: t.montant, verifie: !!t.verifie }, true); toast('Dépôt supprimé');
+    });
+  }
+
+  function lireSolde(v) { return lireMontant(String(v).replace('−', '-')); }
+  function ecrireSolde(n) { return n == null ? '' : Number(n).toFixed(2).replace('.', ','); }
+  function champSolde(label, v) { return '<label class="amt-l" for="shAmt">' + label + '</label><input id="shAmt" class="amt" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + ecrireSolde(v) + '">'; }
+
+  /* Solde de départ du compte, lu sur un relevé. */
+  function departSheet() {
+    var d = state().depart;
+    UI.sheet('Solde de départ', '<form id="shForm" novalidate autocomplete="off"><p class="note" style="margin-top:8px">Le solde du compte lu sur un relevé. Le solde en banque se calcule ensuite tout seul, avec les opérations qui suivent cette date.</p>' +
+      champSolde('Solde sur le relevé en euros', d && d.montant) + champDate(d ? d.date : K.addDays(K.DEBUT_COMPTA, -1)) + FIN + '</form>');
+    if (!d) $('shAmt').focus();
+    onSubmit(function () {
+      var x = { date: $('shDate').value, montant: lireSolde($('shAmt').value) };
+      if (erreurs(K.validateSolde(x, today()).errors)) return;
+      UI.closeSheet(); record('depart', 'banque', x); toast('Solde de départ enregistré');
+    });
+  }
+
+  /* Comparer le solde calculé à celui d'un relevé, puis cocher d'un coup tout ce qui est juste. */
+  function releveSheet(date) {
+    var st = state();
+    if (!st.depart) return departSheet();
+    date = date || K.addDays(today().slice(0, 8) + '01', -1);   // fin du mois précédent
+    function connu(d) { return st.releves.filter(function (r) { return r.date === d; }).pop(); }
+    UI.sheet('Relevé de banque', '<form id="shForm" novalidate autocomplete="off">' + champSolde('Solde final sur le relevé en euros', (connu(date) || {}).montant) + champDate(date) +
+      '<div id="shCmp" aria-live="polite"></div>' + champCoche('shTout', '', true) + FIN + '<button type="button" class="del quiet" id="shDepart">Solde de départ : ' + eur(st.depart.montant) + ' au ' + fmtDate(st.depart.date) + '</button></form>');
+    var c = null;
+    function maj() {
+      var d = { date: $('shDate').value, montant: lireSolde($('shAmt').value) }, m = $('shAmt').value.trim();
+      c = m && !K.validateSolde(d, today()).errors.length ? K.comparerReleve(st, d) : null;
+      $('shCmp').innerHTML = !c ? '' : '<div class="line" style="margin-top:12px"><span>Solde calculé par l\'appli</span><b>' + eur(c.calcule) + '</b></div>' +
+        '<div class="line' + (c.ecart ? ' alert' : '') + '"><span>' + (c.ecart ? 'Écart' : 'Aucun écart') + '</span><b>' + (c.ecart ? signe(c.ecart) : 'Tout est juste') + '</b></div>' +
+        (c.ecart ? '<p class="note">' + (c.pistes.length ? 'Piste, même montant que l\'écart : ' + c.pistes.slice(0, 3).map(function (o) { return esc(o.libelle) + ' du ' + fmtDate(o.date); }).join(' ; ') + '.' : c.aCocher.length ? 'Cherchez parmi les ' + plur(c.aCocher.length, 'opération') + ' à vérifier jusqu\'à cette date : oubli, doublon, montant, ou chèque pas encore débité.' : 'Une opération du relevé manque sans doute dans l\'appli.') + '</p>' : '');
+      $('shToutL').hidden = !c || !!c.ecart || !c.aCocher.length;
+      if (c) $('shToutL').querySelector('span').textContent = 'Cocher « vu sur le relevé » : ' + plur(c.aCocher.length, 'opération');
+    }
+    $('shAmt').addEventListener('input', maj);
+    $('shDate').addEventListener('change', function () { var r = connu(this.value); $('shAmt').value = ecrireSolde(r && r.montant); maj(); });
+    $('shDepart').addEventListener('click', departSheet);
+    maj();
+    onSubmit(function () {
+      var d = { date: $('shDate').value, montant: lireSolde($('shAmt').value) }, err = K.validateSolde(d, today()).errors;
+      if (!err.length && d.date < st.depart.date) err = ['Ce relevé est antérieur au solde de départ.'];
+      if (erreurs(err)) return;
+      var list = [['releve', 'r-' + d.date, d]], n = 0;
+      if (c && !c.ecart && $('shTout').checked) c.aCocher.forEach(function (o) { n++; list.push.apply(list, cocher(st, o)); });
+      UI.closeSheet(); recordAll(list);
+      toast(n ? plur(n, 'opération') + ' cochée' + (n > 1 ? 's' : '') : c && c.ecart ? 'Relevé enregistré, écart à trouver' : 'Relevé enregistré');
+    });
+  }
+  /* Fiches à écrire pour marquer une opération « vue sur le relevé ». */
+  function cocher(st, o) {
+    if (o.sens === 'transfert') return [['transfert', o.id.slice(2), { date: o.date, montant: o.montant, verifie: true }]];
+    if (o.auto) return [['membre', o.id.slice(2), Object.assign(K.membreData(find(st.membres, o.id.slice(2))), { verifie: true })]];
+    var d = Object.assign(K.opData(o), { verifie: true });
+    return o.legacy ? [[o.legacy, o.id, { date: o.date }, true], ['op', newId(), d]] : [['op', o.id, d]];
+  }
+
+  function ouvrirOp(id) {
+    var st = state(), l = lignesSaison(st, currentSeason()), o = find(l, id), dbl = K.doublons(l)[id]; if (!o) return;
+    if (o.sens === 'transfert') caisseSheet(o); else if (o.auto) membreSheet(find(st.membres, id.slice(2)), false, dbl); else opSheet(o, dbl);
+  }
+
+  /* ---------- actions ---------- */
+  function go(view, f) {
+    F = Object.assign({ sens: '', mode: '', categorie: '', q: '', averif: false }, f); $('cptMoreBox').hidden = true;
+    UI.show('compta', view);
+  }
+
+  function refiltrer() { render(); $('scroll').scrollTop = 0; }
 
   function bind() {
-    root.addEventListener('click', function (e) {
-      var b = e.target.closest('button,[data-ctab]'); if (!b) return;
-      if (b.hasAttribute('data-ctab')) { switchTab(b.getAttribute('data-ctab')); return; }
-      if (b.hasAttribute('data-sens')) { setSens(b.getAttribute('data-sens')); return; }
-      var act = b.getAttribute('data-cact'), id = b.getAttribute('data-id');
-      var o = (act === 'del-op' || act === 'edit-op' || act === 'encaisse') ? state().ops.filter(function (x) { return x.id === id; })[0] : null;
-      if (act === 'del-op' && o) {
-        if (pendingDel !== 'op:' + id) { pendingDel = 'op:' + id; render(); setTimeout(function () { if (pendingDel === 'op:' + id) { pendingDel = null; render(); } }, 4000); return; }
-        pendingDel = null; record(o.legacy || 'op', id, o.legacy ? { date: o.date } : dataOp(o), true); toast('Opération supprimée');
-      } else if (act === 'edit-op' && o) {
-        startEditOp(o);
-      } else if (act === 'encaisse' && o) {
-        var d = dataOp(o); d.pointe = true; ecrireOp(o, d); toast('Chèque encaissé');
-      } else if (act === 'rename-membre' || act === 'del-membre') {
-        var mb = state().membres.filter(function (x) { return x.id === id; })[0];
-        if (!mb) return;
-        var base = { prenom: mb.prenom, saison: mb.saison, paye: mb.paye, mode: mb.mode || 'virement', montant: mb.montant, date: mb.date };
-        if (act === 'rename-membre') {
-          var np = window.prompt('Prénom (avec l\'initiale du nom si besoin, ex. Marie B.)', mb.prenom);
-          if (np == null) return;
-          base.prenom = np.trim();
-          var vr = K.validateMembre(base); if (vr.errors.length) { toast(vr.errors[0]); return; }
-          record('membre', id, base); toast('Membre renommé');
-        } else {
-          if (pendingDel !== 'mb:' + id) { pendingDel = 'mb:' + id; render(); setTimeout(function () { if (pendingDel === 'mb:' + id) { pendingDel = null; render(); } }, 4000); return; }
-          pendingDel = null; record('membre', id, base, true); toast('Membre supprimé');
-        }
-      } else if (act === 'toggle-membre') {
-        var m = state().membres.filter(function (x) { return x.id === id; })[0];
-        if (m) {
-          var n = { prenom: m.prenom, saison: m.saison, paye: !m.paye, mode: m.mode || 'virement', montant: m.montant, date: m.date };
-          if (n.paye) { n.montant = Number(m.montant) > 0 ? m.montant : K.COTISATION_DEFAUT; n.date = today(); }
-          record('membre', id, n); toast(n.paye ? 'Marqué payé' : 'Marqué non payé');
-        }
-      }
+    $('tabCompta').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      if (b.hasAttribute('data-op')) ouvrirOp(b.getAttribute('data-op'));
+      else if (b.hasAttribute('data-mb')) membreSheet(find(state().membres, b.getAttribute('data-mb')));
+      else if (b.hasAttribute('data-pay')) membreSheet(find(state().membres, b.getAttribute('data-pay')), true);
+      else if (b.getAttribute('data-alert') === 'releve') releveSheet(state().releves.pop().date);
+      else if (b.hasAttribute('data-alert')) go('ops', { q: b.getAttribute('data-alert') === 'doublon' ? 'doublon' : 'en attente' });
+      else if (b.id === 'cptReleve') releveSheet();
+      else if (b.id === 'stDepart') departSheet();
+      else if (b.hasAttribute('data-mois')) go('ops', { q: b.getAttribute('data-mois') });
+      else if (b.hasAttribute('data-cat')) go('ops', { sens: b.getAttribute('data-sens'), categorie: b.getAttribute('data-cat') });
+      else if (b.hasAttribute('data-f')) { var f = b.getAttribute('data-f'); F.averif = f === 'verif'; F.sens = F.averif ? '' : f; if (F.categorie && !K.filtrer(state().ops, { sens: F.sens, categorie: F.categorie }).length) F.categorie = ''; refiltrer(); }
+      else if (b.id === 'cptMore') { var box = $('cptMoreBox'); box.hidden = !box.hidden; if (box.hidden) F.mode = F.categorie = ''; refiltrer(); }
+      else if (b.id === 'cptPaid') { showPaid = !showPaid; render(); }
     });
-    root.addEventListener('change', function (e) { if (e.target.id === 'cptSeason') { season = e.target.value; render(); } });
-
-    handleSubmit($('fOp'), function () {
-      var existant = editingOp ? state().ops.filter(function (x) { return x.id === editingOp; })[0] : null;
-      var d = { date: $('cOpDate').value, libelle: $('cOpLib').value.trim(), montant: Math.round(num('cOpMontant') * 100) / 100, sens: sensOp, categorie: $('cOpCat').value, mode: $('cOpMode').value };
-      d.pointe = (d.sens === 'recette' && d.mode === 'chèque') ? !!(existant && existant.pointe && existant.mode === 'chèque') : true;
-      var v = K.validateOp(d, today()); if (v.errors.length) return showErr('cOpErr', v.errors);
-      showErr('cOpErr', []);
-      if (existant) ecrireOp(existant, d); else record('op', newId(), d);
-      toast(existant ? 'Opération modifiée' : (d.pointe ? 'Opération enregistrée' : 'Chèque enregistré (en attente)'));
-      resetOpForm();
+    $('cptRec').addEventListener('click', function () { go('ops', { sens: 'recette' }); });
+    $('cptDep').addEventListener('click', function () { go('ops', { sens: 'depense' }); });
+    $('cptMore').innerHTML = UI.icon('filtre');
+    $('cptQ').addEventListener('input', function () { F.q = this.value; refiltrer(); });
+    $('cptFMode').addEventListener('change', function () { F.mode = this.value; refiltrer(); });
+    $('cptFCat').addEventListener('change', function () { F.categorie = this.value; refiltrer(); });
+    $('cptAll').addEventListener('click', function () { go('ops'); });
+    $('cptCaisse').addEventListener('click', function () { caisseSheet(); });
+    $('heroCompta').addEventListener('click', function (e) {
+      if (e.target.id === 'heroDepart') departSheet(); else if (e.target.id === 'heroVerif') go('ops', { averif: true });
     });
-    $('cOpCancel').addEventListener('click', resetOpForm);
-    handleSubmit($('fCm'), function () {
-      var d = { date: $('cCmDate').value, montant: Math.round(num('cCmMontant') * 100) / 100 };
-      var v = K.validateComptage(d, today()); if (v.errors.length) return showErr('cCmErr', v.errors);
-      showErr('cCmErr', []); record('comptage', newId(), d); $('cCmMontant').value = ''; switchTab('op'); toast('Comptage enregistré');
-    });
-    handleSubmit($('fMb'), function () {
-      var paye = $('cMbPaye').checked, d = { prenom: $('cMbPrenom').value.trim(), saison: $('cMbSaison').value, paye: paye, mode: $('cMbMode').value, montant: Math.round(num('cMbMontant') * 100) / 100, date: today() };
-      if (!paye) d.montant = Number(d.montant) > 0 ? d.montant : K.COTISATION_DEFAUT;
-      var v = K.validateMembre(d); if (v.errors.length) return showErr('cMbErr', v.errors);
-      showErr('cMbErr', []); record('membre', newId(), d); $('cMbPrenom').value = ''; $('cMbMontant').value = K.COTISATION_DEFAUT; toast('Membre ajouté');
-    });
+    $('cptAddMb').addEventListener('click', function () { membreSheet(null); });
     $('cptReconduire').addEventListener('click', function () {
       var list = K.aReconduire(state(), currentSeason());
       list.forEach(function (d) { record('membre', newId(), d); });
-      toast(list.length + ' membre(s) reconduit(s), à marquer payés au fil de l\'eau');
+      toast(plur(list.length, 'membre') + ' à marquer « A payé » au fil de l\'eau');
     });
-    $('cptCount').addEventListener('click', function () { switchTab('cm'); $('fCm').scrollIntoView({ block: 'center' }); });
-
-    $('cptSync').addEventListener('click', function () { sync().then(function (r) { toast(r.ok ? 'Sauvegarde à jour' : 'Échec : ' + r.reason); }); });
+    $('cptSyncBtn').addEventListener('click', function () {
+      sync().then(function (r) { toast(r.ok ? 'Sauvegarde à jour' : r.reason === 'config' ? 'Connexion à régler dans Volants, « Sauvegarde et sécurité »' : 'Échec : ' + r.reason); });
+    });
     $('cptExport').addEventListener('click', function () {
-      var blob = new Blob([JSON.stringify({ app: 'compta', version: 1, exportedAt: new Date().toISOString(), events: events.map(function (e) { return { id: e.id, ts: e.ts, kind: e.kind, key: e.key, data: e.data, deleted: e.deleted }; }) }, null, 1)], { type: 'application/json' });
-      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'compta-sauvegarde-complete-' + today() + '.json'; document.body.appendChild(a); a.click();
-      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      UI.download('compta-sauvegarde-complete-' + today() + '.json', JSON.stringify({ app: 'compta', version: 1, exportedAt: new Date().toISOString(), events: events.map(function (e) { return { id: e.id, ts: e.ts, kind: e.kind, key: e.key, data: e.data, deleted: e.deleted }; }) }, null, 1), 'application/json');
     });
+    $('cptCsv').addEventListener('click', function () { UI.download('recap-' + currentSeason().replace('/', '-') + '.csv', '\ufeff' + K.recapCsv(state(), currentSeason(), today()), 'text/csv'); });
     $('cptImport').addEventListener('click', function () { $('cptFile').click(); });
     $('cptFile').addEventListener('change', function () {
       var f = this.files && this.files[0]; if (!f) return;
@@ -321,52 +520,27 @@
       };
       rd.readAsText(f); this.value = '';
     });
-    $('cptCsv').addEventListener('click', function () {
-      var blob = new Blob(['﻿' + K.recapCsv(state(), currentSeason())], { type: 'text/csv' });
-      var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'recap-' + currentSeason().replace('/', '-') + '.csv'; document.body.appendChild(a); a.click();
-      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-    });
-  }
-
-  function fillSaisons() {
-    var s = currentSeason(), list = seasonsList();
-    if (list.indexOf(s) < 0) list.push(s);
-    $('cMbSaison').innerHTML = list.map(function (x) { return '<option' + (x === s ? ' selected' : '') + '>' + x + '</option>'; }).join('');
-  }
-  function switchTab(t) {
-    tab = t;
-    if (t === 'mb') fillSaisons();
-    document.querySelectorAll('[data-ctab]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-ctab') === t); });
-    ['op', 'cm', 'mb'].forEach(function (x) { var f = root.querySelector('[data-cform="' + x + '"]'); if (f) f.hidden = x !== t; });
-  }
-  function setSens(s, categorie) {
-    sensOp = s;
-    document.querySelectorAll('[data-sens]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-sens') === s); });
-    fillCats(s, categorie);
   }
 
   /* ---------- démarrage ---------- */
   window.addEventListener('online', function () { scheduleSync(500); });
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') scheduleSync(800); });
+  window.Compta = { sync: function () { return sync(); } };
 
-  window.Compta = {
-    sync: function () { return sync(); },
-    open: function () { if (root) { root.hidden = false; render(); scheduleSync(300); } },
-    close: function () { if (root) root.hidden = true; }
+  var mod = {
+    root: 'tabCompta', view: 'home', addLabel: 'Ajouter une opération',
+    nav: [['home', 'Accueil', 'home'], ['ops', 'Opérations', 'ops'], ['stats', 'Stats', 'stats']],
+    seasons: function () { return K.saisonsFrom(events, today()); },
+    render: render, go: go, add: function () { opSheet(null); }, shown: function () { scheduleSync(300); }
   };
+  UI.register('compta', mod);
 
-  function init() {
-    root = $('tabCompta'); if (!root) return;
-    mountMarkup(); fillForms(); bind();
-    cfgLoad();
-    switchTab('op'); setSens('depense');
-    idbOpen().then(function (d) { db = d; return idbAll(); }).then(function (fromIdb) {
-      events = fromIdb.slice();
-      K.mergeEvents(events, mirrorLoad()).forEach(function (e) { events.push(e); });
-      events.forEach(function (e) { if (e.synced === undefined) e.synced = false; });
-      mirrorSave(); render();
-      if (cfg.url && cfg.token) scheduleSync(800);
-    });
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+  bind(); cfgLoad();
+  idbOpen().then(function (d) { db = d; return idbAll(); }).then(function (fromIdb) {
+    events = fromIdb.slice();
+    K.mergeEvents(events, mirrorLoad()).forEach(function (e) { events.push(e); });
+    events.forEach(function (e) { if (e.synced === undefined) e.synced = false; });
+    mirrorSave(); ready = true; render(); UI.refreshSeasons();
+    if (cfg.url && cfg.token) scheduleSync(800);
+  });
 })();
