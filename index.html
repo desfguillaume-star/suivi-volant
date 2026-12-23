@@ -150,6 +150,19 @@
     </details>
   </div>
   <div data-view="ops" hidden>
+    <div class="sticky">
+      <div class="find">
+        <label for="cptQ" class="vh">Rechercher une opération</label>
+        <input id="cptQ" class="f" type="search" placeholder="Nom, montant, chèque…" autocomplete="off" enterkeyhint="search">
+        <button type="button" id="cptMore" aria-label="Filtrer par mode de paiement et catégorie" aria-expanded="false" aria-controls="cptMoreBox"></button>
+      </div>
+      <div class="pair" id="cptMoreBox" hidden>
+        <select id="cptFMode" class="f" aria-label="Mode de paiement"></select>
+        <select id="cptFCat" class="f" aria-label="Catégorie"></select>
+      </div>
+      <div class="chips" id="cptFilters" style="margin-top:10px"></div>
+      <div class="sum"><span id="cptNb"></span><b id="cptSum"></b></div>
+    </div>
     <div id="cptOps"></div>
   </div>
   <div data-view="stats" hidden>

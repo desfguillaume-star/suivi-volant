@@ -64,6 +64,22 @@ assert.ok(K.validateOp({ date: '2026-10-05', sens: 'depense', libelle: 'ok', mon
 // CSV
 assert.ok(K.recapCsv(st, '2026/2027').indexOf('Adhésions;50') >= 0, 'csv adhésions');
 
+// filtres, recherche et historique des corrections
+var ops27 = st.ops.filter(function (o) { return K.inSaison(o, '2026/2027'); });
+function ids(f) { return K.filtrer(ops27, f).map(function (o) { return o.id; }).sort().join(); }
+assert.strictEqual(ids({ q: 'CHEQUE' }), 'b,c1,c2,m-m1', 'recherche sans accent ni majuscule');
+assert.strictEqual(ids({ q: '95,80' }), 'a');
+assert.strictEqual(ids({ q: 'en attente' }), 'b,c2');
+assert.strictEqual(ids({ q: 'octobre 2026', sens: 'depense' }), 'a,d');
+assert.strictEqual(ids({ mode: 'espèces', sens: 'recette' }), 'c,e1');
+assert.strictEqual(ids({ categorie: 'Volants' }), 'a');
+assert.strictEqual(K.somme(ops27), K.totals(st, '2026/2027').resultat, 'la somme affichée sans filtre = le résultat');
+var h = K.corrections([
+  ev('op', 'z', { date: '2026-10-05', sens: 'recette', libelle: 'Don', montant: 5, categorie: 'x', mode: 'virement', pointe: true }, false, '2026-10-05T10:00:00Z'),
+  ev('op', 'z', { date: '2026-10-05', sens: 'recette', libelle: 'Don', montant: 5.5, categorie: 'x', mode: 'chèque', pointe: true }, false, '2026-10-06T10:00:00Z')
+], 'op', 'z');
+assert.deepStrictEqual(h.map(function (x) { return x.texte; }), ['montant : 5 € → 5,5 €, mode : virement → chèque', 'Saisie']);
+
 // fenêtre des jours sans séance (core.js)
 var C = require('./core.js').Core;
 var m = C.missingSessionDates([{ date: '2025-10-06' }], [], '2026-11-24');

@@ -1,0 +1,62 @@
+/* Test du script du Sheet (Code.gs) de bout en bout, avec un faux Google Sheet en mémoire.
+   Lancer : node test-sheet.js */
+'use strict';
+var fs = require('fs'), vm = require('vm'), assert = require('assert');
+
+/* Faux classeur : garde les valeurs, ignore la mise en forme. */
+function fauxGoogle() {
+  var sheets = {};
+  function plage(sh, r, c, nr, nc) {
+    var p = new Proxy({
+      getValues: function () { var o = []; for (var i = 0; i < nr; i++) { o.push([]); for (var j = 0; j < nc; j++) { var l = sh.cells[r - 1 + i]; o[i].push(l && l[c - 1 + j] !== undefined ? l[c - 1 + j] : ''); } } return o; },
+      setValues: function (v) {
+        assert.strictEqual(v.length, nr, sh.nom + ' : nombre de lignes');
+        v.forEach(function (l, i) { assert.strictEqual(l.length, nc, sh.nom + ' : nombre de colonnes'); var x = sh.cells[r - 1 + i] = sh.cells[r - 1 + i] || []; l.forEach(function (y, j) { x[c - 1 + j] = y; }); });
+        return p;
+      },
+      setValue: function (v) { return p.setValues([[v]]); }
+    }, { get: function (t, k) { return t[k] || function () { return p; }; } });
+    return p;
+  }
+  function feuille(nom) {
+    var sh = { nom: nom, cells: [] };
+    return new Proxy({
+      sh: sh, getName: function () { return nom; }, getLastRow: function () { return sh.cells.length; }, getFilter: function () { return null; }, clear: function () { sh.cells = []; },
+      getRange: function (a, b, c, d) { return typeof a === 'string' ? plage({ cells: [] }, 1, 1, 1, 1) : plage(sh, a, b, c || 1, d || 1); }
+    }, { get: function (t, k) { return t[k] || function () {}; } });
+  }
+  var ss = {
+    getSheetByName: function (n) { return sheets[n] || null; }, insertSheet: function (n) { return sheets[n] = feuille(n); }, getSheets: function () { return Object.keys(sheets).map(function (k) { return sheets[k]; }); },
+    deleteSheet: function (s) { delete sheets[s.getName()]; }, moveActiveSheet: function () {}, getId: function () { return 'x'; }
+  };
+  var ctx = {
+    Logger: { log: function (m) { throw new Error(m); } }, SpreadsheetApp: { getActive: function () { return ss; }, flush: function () {} },
+    LockService: { getScriptLock: function () { return { waitLock: function () {}, releaseLock: function () {} }; } }, Utilities: { formatDate: function () { return 'date'; } },
+    ContentService: { MimeType: {}, createTextOutput: function (t) { return { setMimeType: function () { return t; } }; } }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(__dirname + '/Code.gs', 'utf8').replace("CODE_SECRET = 'CHANGEZ-MOI'", "CODE_SECRET = 'x'"), ctx);
+  return {
+    ctx: ctx, feuilles: function () { return Object.keys(sheets); }, lire: function (n) { return sheets[n].sh.cells; },
+    post: function (events) { return JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify({ token: 'x', events: events }) } })); },
+    get: function () { return JSON.parse(ctx.doGet({ parameter: { token: 'x' } })); }
+  };
+}
+module.exports = fauxGoogle;
+if (require.main !== module) return;
+
+var g = fauxGoogle();
+var op = { date: '2026-10-05', sens: 'recette', libelle: 'Don', montant: 30, categorie: 'Divers recettes', mode: 'virement', pointe: true };
+var r = g.post([
+  { id: '1', ts: '2026-10-05T10:00:00Z', kind: 'op', key: 'a', data: op },
+  { id: '2', ts: '2026-10-05T11:00:00Z', kind: 'membre', key: 'm', data: { prenom: 'Marie B.', saison: '2026/2027', paye: true, montant: 50, mode: 'virement', date: '2026-10-05' } },
+  { id: '3', ts: '2026-10-05T12:00:00Z', type: 'session', sid: 's', date: '2026-10-05', players: 12, tubes: 0 }
+]);
+assert.deepStrictEqual(r.ids, ['1', '2', '3']);
+// un virement corrigé en chèque : le Sheet suit, le journal garde les deux versions
+g.post([{ id: '4', ts: '2026-10-06T10:00:00Z', kind: 'op', key: 'a', data: Object.assign({}, op, { mode: 'chèque' }) }]);
+var c = g.lire('Compta 2026-2027');
+assert.strictEqual(c.length, 3); assert.strictEqual(c[1][3], 'chèque'); assert.strictEqual(c[2][7], 80);
+assert.strictEqual(g.get().compta.length, 3); assert.strictEqual(g.get().events.length, 1);
+assert.ok(g.lire('Bilan').some(function (l) { return l[0] === '2026/2027' && l[1] === 80 && l[2] === 0; }), 'bilan');
+console.log('Sheet : tous les tests passent.');

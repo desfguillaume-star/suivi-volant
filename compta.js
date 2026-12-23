@@ -4,7 +4,7 @@
   var esc = UI.esc, today = UI.today, toast = UI.toast, plur = UI.plur;
   var $ = function (id) { return document.getElementById(id); };
   var ready = false, db = null, events = [], cfg = { url: '', token: '' }, syncing = false, syncTimer = null;
-  var showPaid = false;
+  var showPaid = false, F = { sens: '', mode: '', categorie: '', q: '' };   // filtres de la liste des opérations
 
   /* ---------- utilitaires ---------- */
   function eur(n) { return (n == null || isNaN(n)) ? '–' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }); }
@@ -158,12 +158,26 @@
   }
 
   function renderOps(ops) {
-    var mois = [];
-    ops.forEach(function (o) { var k = o.date.slice(0, 7); if (mois.indexOf(k) < 0) mois.push(k); });
+    $('cptFilters').innerHTML = [['', 'Tout'], ['recette', 'Recettes'], ['depense', 'Dépenses']].map(function (f) {
+      return '<button type="button" data-f="' + f[0] + '" aria-pressed="' + (F.sens === f[0]) + '">' + f[1] + '</button>';
+    }).join('');
+    function options(id, tout, liste, val) {
+      $(id).innerHTML = '<option value="">' + tout + '</option>' + liste.map(function (x) { return '<option' + (x === val ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('');
+    }
+    var cats = K.CATEGORIES_RECETTES.concat(K.CATEGORIES_DEPENSES);
+    ops.forEach(function (o) { if (cats.indexOf(o.categorie) < 0) cats.push(o.categorie); });
+    options('cptFMode', 'Tous les modes', K.MODES, F.mode); options('cptFCat', 'Toutes catégories', cats, F.categorie);
+    if (F.mode || F.categorie) { $('cptMoreBox').hidden = false; $('cptMore').setAttribute('data-on', ''); } else $('cptMore').removeAttribute('data-on');
+    $('cptMore').setAttribute('aria-expanded', String(!$('cptMoreBox').hidden));
+    if (document.activeElement !== $('cptQ')) $('cptQ').value = F.q;
+
+    var vus = K.filtrer(ops, F), mois = [];
+    $('cptNb').textContent = plur(vus.length, 'opération'); $('cptSum').textContent = signe(K.somme(vus));
+    vus.forEach(function (o) { var k = o.date.slice(0, 7); if (mois.indexOf(k) < 0) mois.push(k); });
     $('cptOps').innerHTML = mois.map(function (k) {
-      var l = ops.filter(function (o) { return o.date.slice(0, 7) === k; });
-      return '<div class="grp"><h2>' + nomMois(k) + '</h2><span>' + signe(l.filter(function (o) { return !K.enAttente(o); }).reduce(function (t, o) { return t + valeur(o); }, 0)) + '</span></div>' + l.map(opRow).join('');
-    }).join('') || '<p class="empty">Aucune opération cette saison.</p>';
+      var l = vus.filter(function (o) { return o.date.slice(0, 7) === k; });
+      return '<div class="grp"><h2>' + nomMois(k) + '</h2><span>' + signe(K.somme(l)) + '</span></div>' + l.map(opRow).join('');
+    }).join('') || '<p class="empty">' + (ops.length ? 'Aucune opération ne correspond. Changez de filtre ou effacez la recherche.' : 'Aucune opération cette saison.') + '</p>';
   }
 
   function renderStats(st, s) {
@@ -188,6 +202,12 @@
   function champCoche(id, label, on) { return '<label class="check" id="' + id + 'L"><span>' + label + '</span><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '></label>'; }
   var FIN = '<div class="err" id="shErr" aria-live="polite"></div><button type="submit" class="save">Enregistrer</button>';
   function erreurs(list) { $('shErr').innerHTML = list.map(esc).join('<br>'); if (list.length) $('shErr').scrollIntoView({ block: 'nearest' }); return list.length > 0; }
+  function histo(kind, key) {
+    var l = K.corrections(events, kind, key);
+    return l.length < 2 ? '' : '<details class="histo"><summary>' + plur(l.length - 1, 'correction') + '</summary>' + l.map(function (c) {
+      return '<p>' + new Date(c.ts).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' : ' + esc(c.texte) + '</p>';
+    }).join('') + '</details>';
+  }
   function onSubmit(fn) { $('shForm').addEventListener('submit', function (e) { e.preventDefault(); fn(); }); }
 
   /* Écrit une opération modifiée. Une ancienne fiche « chèque » ou « espèces » est remplacée par une opération. */
@@ -206,7 +226,7 @@
       '<div class="lab">Payé par</div><div class="modes" id="shMode">' + UI.buttons(MODES_BTN) + '</div>' +
       '<div class="pair"><div><label class="lab" for="shCat">Catégorie</label><select id="shCat" class="f"></select></div>' + champDate(o ? o.date : today()) + '</div>' +
       champCoche('shEnc', 'Chèque encaissé', o && o.pointe) + FIN +
-      (o ? '<button type="button" class="del" id="shDel">Supprimer</button>' : '') + '</form>');
+      (o ? '<button type="button" class="del" id="shDel">Supprimer</button>' + histo(o.legacy || 'op', o.id) : '') + '</form>');
     function maj() { $('shEncL').hidden = !(sens.get() === 'recette' && mode.get() === 'chèque'); }
     function cats(choisie) {
       var list = (sens.get() === 'recette' ? K.CATEGORIES_RECETTES : K.CATEGORIES_DEPENSES).slice();
@@ -239,7 +259,7 @@
       champCoche('shPaye', 'Cotisation ' + s + ' payée', dejaPaye || payer || !m) +
       '<div id="shPaid">' + champMontant('Montant en euros', (m && Number(m.montant)) || K.COTISATION_DEFAUT) +
       '<div class="lab">Payé par</div><div class="modes" id="shMode">' + UI.buttons(MODES_BTN) + '</div>' + champDate(dejaPaye ? m.date || '' : today()) + '</div>' + FIN +
-      (m ? '<button type="button" class="del" id="shDel">Supprimer le membre</button>' : '') + '</form>');
+      (m ? '<button type="button" class="del" id="shDel">Supprimer le membre</button>' + histo('membre', m.id) : '') + '</form>');
     var mode = UI.choice($('shMode'));
     if (dejaPaye) mode.set(m.mode);   // nouveau paiement : le mode n'est jamais supposé, il se choisit
     function maj() { $('shPaid').hidden = !$('shPaye').checked; }
@@ -256,7 +276,7 @@
       }
       if (erreurs(K.validateMembre(d).errors.concat(err))) return;
       UI.closeSheet(); record('membre', m ? m.id : newId(), d);
-      toast(!m ? 'Membre ajouté' : paye && !dejaPaye ? 'Cotisation enregistrée' : 'Membre modifié');
+      toast(!m ? 'Membre ajouté' : paye ? (dejaPaye ? 'Cotisation modifiée' : 'Cotisation enregistrée') : 'Membre modifié');
     });
     if (m) UI.confirmTwice($('shDel'), function () { UI.closeSheet(); record('membre', m.id, K.membreData(m), true); toast('Membre supprimé'); });
   }
@@ -282,7 +302,12 @@
   }
 
   /* ---------- actions ---------- */
-  function go(view) { UI.show('compta', view); }
+  function go(view, f) {
+    F = Object.assign({ sens: '', mode: '', categorie: '', q: '' }, f); $('cptMoreBox').hidden = true;
+    UI.show('compta', view);
+  }
+
+  function refiltrer() { render(); $('scroll').scrollTop = 0; }
 
   function bind() {
     $('tabCompta').addEventListener('click', function (e) {
@@ -290,11 +315,17 @@
       if (b.hasAttribute('data-op')) ouvrirOp(b.getAttribute('data-op'));
       else if (b.hasAttribute('data-mb')) membreSheet(find(state().membres, b.getAttribute('data-mb')));
       else if (b.hasAttribute('data-pay')) membreSheet(find(state().membres, b.getAttribute('data-pay')), true);
-      else if (b.hasAttribute('data-alert')) go('ops');
+      else if (b.hasAttribute('data-alert')) go('ops', { q: 'en attente' });
+      else if (b.hasAttribute('data-f')) { F.sens = b.getAttribute('data-f'); if (F.categorie && !K.filtrer(state().ops, { sens: F.sens, categorie: F.categorie }).length) F.categorie = ''; refiltrer(); }
+      else if (b.id === 'cptMore') { var box = $('cptMoreBox'); box.hidden = !box.hidden; if (box.hidden) F.mode = F.categorie = ''; refiltrer(); }
       else if (b.id === 'cptPaid') { showPaid = !showPaid; render(); }
     });
-    $('cptRec').addEventListener('click', function () { go('ops'); });
-    $('cptDep').addEventListener('click', function () { go('ops'); });
+    $('cptRec').addEventListener('click', function () { go('ops', { sens: 'recette' }); });
+    $('cptDep').addEventListener('click', function () { go('ops', { sens: 'depense' }); });
+    $('cptMore').innerHTML = UI.icon('filtre');
+    $('cptQ').addEventListener('input', function () { F.q = this.value; refiltrer(); });
+    $('cptFMode').addEventListener('change', function () { F.mode = this.value; refiltrer(); });
+    $('cptFCat').addEventListener('change', function () { F.categorie = this.value; refiltrer(); });
     $('cptAll').addEventListener('click', function () { go('ops'); });
     $('cptCaisse').addEventListener('click', caisseSheet);
     $('cptAddMb').addEventListener('click', function () { membreSheet(null); });

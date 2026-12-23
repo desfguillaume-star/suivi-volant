@@ -127,6 +127,38 @@
     return out;
   }
 
+  /* Recherche et filtres de la liste. f = { sens, mode, categorie, q } ; la recherche ignore accents et majuscules. */
+  var MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+  function sansAccent(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u00a0\u202f]/g, ' ').toLowerCase(); }
+  function texteOp(o) {
+    var m = Number(o.montant).toFixed(2), p = o.date.split('-');
+    return sansAccent([o.libelle, o.categorie, o.mode, m.replace('.', ','), m, p[2] + '/' + p[1] + '/' + p[0], MOIS[Number(p[1]) - 1] + ' ' + p[0], enAttente(o) ? 'en attente' : ''].join(' | '));
+  }
+  function filtrer(ops, f) {
+    var q = sansAccent(f.q || '').trim();
+    return ops.filter(function (o) {
+      return (!f.sens || o.sens === f.sens) && (!f.mode || o.mode === f.mode) && (!f.categorie || o.categorie === f.categorie) && (!q || texteOp(o).indexOf(q) >= 0);
+    });
+  }
+  /* Somme d'une liste : recettes moins dépenses, sans les chèques en attente. */
+  function somme(ops) {
+    return round2(ops.reduce(function (t, o) { return enAttente(o) ? t : t + (o.sens === 'recette' ? o.montant : -o.montant); }, 0));
+  }
+
+  /* Historique d'une fiche : ce qui a changé à chaque correction, du plus récent au plus ancien. */
+  var CHAMPS = { sens: 'sens', libelle: 'description', prenom: 'prénom', montant: 'montant', categorie: 'catégorie', mode: 'mode', date: 'date', paye: 'payé', pointe: 'encaissé' };
+  function corrections(events, kind, key) {
+    var avant = null;
+    function txt(c, v) { return typeof v === 'boolean' ? (v ? 'oui' : 'non') : c === 'montant' ? fr(v) + ' €' : c === 'date' ? String(v).split('-').reverse().join('/') : c === 'sens' ? (v === 'recette' ? 'recette' : 'dépense') : String(v); }
+    return events.filter(function (e) { return e.kind === kind && e.key === key; }).sort(cmpEvents).map(function (e) {
+      var d = e.data || {}, diff = [];
+      if (avant) Object.keys(CHAMPS).forEach(function (c) { if (d[c] !== avant[c] && d[c] != null && avant[c] != null) diff.push(CHAMPS[c] + ' : ' + txt(c, avant[c]) + ' → ' + txt(c, d[c])); });
+      var t = !avant ? 'Saisie' : e.deleted ? 'Suppression' : diff.join(', ') || 'Enregistrée sans changement';
+      avant = d;
+      return { ts: e.ts, texte: t };
+    }).reverse();
+  }
+
   /* Suivi des membres : nombre de cotisations payées et montant total pour une saison. */
   function membresSaison(state, label) {
     var payes = state.membres.filter(function (m) { return m.saison === label && m.paye; });
@@ -223,6 +255,7 @@
     aReconduire: aReconduire, enAttente: enAttente, inSaison: inSaison,
     validateOp: validateOp, validateComptage: validateComptage, validateMembre: validateMembre,
     validDate: validDate, opData: opData, membreData: membreData,
+    filtrer: filtrer, somme: somme, corrections: corrections,
     mergeEvents: mergeEvents, recapCsv: recapCsv, addDays: addDays
   };
 })(typeof window !== 'undefined' ? window : module.exports);

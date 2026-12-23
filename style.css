@@ -178,3 +178,13 @@ h2.st{margin:24px 0 6px}
 .bars.many{gap:1px} .bars.many i{border-radius:1px 1px 0 0}
 .ends{display:flex;justify-content:space-between;margin-top:6px;font-size:14px;color:var(--mute)}
 .dayrow{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:40px} .dayrow i{height:12px;border-radius:3px;background:var(--accent)} .dayrow b{font-weight:600}
+
+/* Opérations */
+.find{display:flex;gap:8px} .find .f{flex:1;min-width:0}
+.find button{flex:none;width:46px;min-height:46px;border:1px solid var(--field);border-radius:12px;background:transparent;display:grid;place-items:center}
+.find button[data-on]{border-color:var(--accent);background:var(--soft);color:var(--soft-ink)}
+#cptMoreBox{margin-top:8px;gap:8px}
+.sum{display:flex;justify-content:space-between;gap:12px;margin-top:12px;font-size:15px;color:var(--mute)} .sum b{font-weight:600;color:var(--ink)}
+.sticky+div>.grp:first-child{padding-top:10px}
+.histo{margin-top:6px;font-size:14px;color:var(--mute)} .histo summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer;list-style:none;text-decoration:underline;text-underline-offset:3px}
+.histo summary::-webkit-details-marker{display:none} .histo p{padding:6px 0;border-top:1px solid var(--line)}
