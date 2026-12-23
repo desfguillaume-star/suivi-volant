@@ -4,7 +4,7 @@
   var esc = UI.esc, today = UI.today, toast = UI.toast, plur = UI.plur;
   var $ = function (id) { return document.getElementById(id); };
   var ready = false, db = null, events = [], cfg = { url: '', token: '' }, syncing = false, syncTimer = null;
-  var showPaid = false, F = { sens: '', mode: '', categorie: '', q: '', averif: false };   // filtres de la liste des opérations
+  var showPaid = false, payeur = null, F = { sens: '', mode: '', categorie: '', q: '', averif: false };   // filtres de la liste des opérations
 
   /* ---------- utilitaires ---------- */
   function eur(n) { return (n == null || isNaN(n)) ? '–' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }); }
@@ -68,7 +68,7 @@
   function scheduleSync(ms) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); }
   function sync() {
     cfgLoad();
-    if (!cfg.url || !cfg.token || syncing) return Promise.resolve({ ok: false, reason: 'config' });
+    if (!cfg.url || !cfg.token || syncing) return Promise.resolve({ ok: false, reason: syncing ? 'busy' : 'config' });
     syncing = true; renderSync();
     var pend = events.filter(function (e) { return !e.synced && !retenu(e); });
     var body = JSON.stringify({ token: cfg.token, events: pend.map(function (e) { return { id: e.id, ts: e.ts, kind: e.kind, key: e.key, data: e.data, deleted: e.deleted }; }) });
@@ -105,6 +105,10 @@
       });
   }
 
+  function renderReglages() {
+    var d = state().depart; renderSync();
+    $('regDepart').querySelector('b').textContent = d ? eur(d.montant) + ' au ' + fmtDate(d.date) : 'À indiquer';
+  }
   function renderSync() {
     var pend = events.filter(function (e) { return !e.synced; }).length, txt, warn = false;
     if (!cfg.url || !cfg.token) { txt = 'À configurer'; warn = true; }
@@ -130,58 +134,56 @@
   }
   /* marques : { verif: afficher « à vérifier », doublons: { id: autre } } */
   function opRow(o, marques) {
-    var tr = o.sens === 'transfert', att = K.enAttente(o), notes = [tr ? 'caisse vers banque' : (o.mode || '') + (att ? ' en attente' : '')];
+    var tr = o.sens === 'transfert', att = K.enAttente(o), notes = [tr ? 'caisse vers banque' : o.mode || ''];
+    if (att) notes.push('à encaisser');
     if (marques.verif && K.aVerifier(o)) notes.push('à vérifier');
     if (marques.doublons[o.id]) notes.push('doublon probable');
-    return '<button type="button" class="row' + (att || notes.length > 1 ? ' chk' : '') + '" data-op="' + esc(o.id) + '"><span class="ic">' + UI.icon(o.mode) + '</span>' +
-      '<span><span class="t">' + esc(o.libelle) + '</span><span class="s">' + jour(o.date) + ', ' + esc(notes.join(', ')) + '</span></span>' +
+    return '<button type="button" class="row" data-op="' + esc(o.id) + '"><span><span class="t">' + esc(o.libelle) + '</span><span class="s">' + jour(o.date) + ', ' + esc(notes[0]) + (notes.length > 1 ? '<em>, ' + esc(notes.slice(1).join(', ')) + '</em>' : '') + '</span></span>' +
       '<span class="a' + (o.sens === 'recette' ? ' in' : '') + '">' + (tr ? eur(o.montant) : signe(o.sens === 'recette' ? o.montant : -o.montant)) + '</span></button>';
   }
 
   function render() {
-    if (!ready || UI.tab !== 'compta') return;
+    if (!ready) return;
+    if ($('reglages').open) renderReglages(); else renderSync();
+    if (UI.tab !== 'compta') return;
     var s = UI.refreshSeasons(), st = state(), view = mod.view, ops = lignesSaison(st, s);
-    var marques = { verif: !!st.depart, doublons: K.doublons(ops) };
-    $('heroCompta').innerHTML = view === 'home' ? heroHome(st, s, ops) : '<h1>' + (view === 'ops' ? 'Opérations' : 'Stats') + '</h1>';
-    if (view === 'home') renderHome(st, s, ops, marques);
-    else if (view === 'ops') renderOps(st, ops, marques);
+    var marques = { verif: !!st.depart && F.averif, doublons: K.doublons(ops) };
+    if (view === 'membres') renderMembres(st, s, K.membresSaison(st, s));
+    else if (view === 'ops') { $('heroCompta').innerHTML = heroArgent(st, s); renderAlertes(st, s, ops, marques); renderOps(st, ops, marques); }
     else renderStats(st, s);
   }
   /* Date d'arrêt des soldes : aujourd'hui, ou la fin de la saison affichée si elle est passée. */
   function arret(s) { var fin = K.saisonBounds(s).fin; return fin < today() ? fin : today(); }
 
-  function heroHome(st, s, ops) {
-    var at = arret(s), b = K.banque(st, at), n = ops.filter(K.aVerifier).length;
-    if (b == null) return '<div class="hero-big"><div class="l">Résultat de la saison</div><div class="v">' + signe(K.totals(st, s).resultat) + '</div><button type="button" class="hero-link" id="heroDepart" style="margin-top:8px">Indiquer le solde en banque de départ</button></div>';
-    return '<div class="hero-big"><div class="l">En banque' + (at < today() ? ' au ' + fmtDate(at) : '') + '</div><div class="v">' + (b < 0 ? '−' : '') + eur(Math.abs(b)) + '</div>' +
-      (at <= st.depart.date ? '<button type="button" class="hero-link" id="heroDepart" style="margin-top:8px">Solde de départ, lu sur le relevé</button></div>' :
-      '<button type="button" class="hero-link" id="heroVerif" style="margin-top:8px">' + (n ? plur(n, 'opération') + ' à vérifier' : 'Tout est vérifié sur les relevés') + '</button></div>');
+  function heroArgent(st, s) {
+    var at = arret(s), b = K.banque(st, at), t = K.totals(st, s);
+    function flux(sens, nom, v, sg) { return '<button type="button" data-flux="' + sens + '"><b>' + (v ? sg : '') + eur(v) + '</b>' + nom + '</button>'; }
+    return '<svg class="terrain coin" aria-hidden="true" viewBox="-3 -3 140 67"><use href="#terrain"/></svg>' +
+      '<div class="q">' + (b == null ? 'Résultat de la saison' : 'En banque' + (at < today() ? ' au ' + fmtDate(at) : '')) + '</div><div class="v">' + (b == null ? signe(t.resultat) : (b < 0 ? '−' : '') + eur(Math.abs(b))) + '</div>' +
+      (b == null ? '<button type="button" class="hero-link" id="heroDepart">Indiquer le solde en banque de départ</button>' : '') +
+      '<div class="flux">' + flux('recette', 'Recettes', t.recettes, '+') + flux('depense', 'Dépenses', t.depenses, '−') + (b == null ? '' : '<div><b>' + signe(t.resultat) + '</b>Résultat</div>') + '</div>' +
+      '<div class="duo"><button type="button" class="save" id="cptAdd">+ Ajouter</button><button type="button" class="save sombre" id="cptCaisse">Caisse ' + eur(K.caisse(st, at).solde) + '</button></div>';
   }
 
-  function renderHome(st, s, ops, marques) {
-    var t = K.totals(st, s), max = Math.max(t.recettes, t.depenses, 1);
-    var c = K.caisse(st, arret(s)), mem = K.membresSaison(st, s);
-    function flux(id, v, sg) { var b = $(id); b.querySelector('b').textContent = (v ? sg : '') + eur(v); b.querySelector('i').style.width = v / max * 100 + '%'; }
-    flux('cptRec', t.recettes, '+'); flux('cptDep', t.depenses, '−');
-    $('cptRes').hidden = !st.depart; $('cptRes').querySelector('b').textContent = signe(t.resultat);
-    var nAtt = ops.filter(K.enAttente).length, nDbl = Object.keys(marques.doublons).length, r = st.releves[st.releves.length - 1], cmp = r && (s === UI.saisonEnCours() || s === K.saisonOf(r.date)) && K.comparerReleve(st, r);
-    function alerte(id, txt, v) { return '<button type="button" class="line alert" data-alert="' + id + '"><span>' + txt + '</span><b>' + v + '</b></button>'; }
-    $('cptAlerts').innerHTML = (nAtt ? alerte('attente', nAtt > 1 ? nAtt + ' chèques à encaisser' : '1 chèque à encaisser', eur(t.chequesAttente)) : '') +
-      (cmp && cmp.ecart ? alerte('releve', 'Écart avec le relevé du ' + fmtDate(cmp.date), signe(cmp.ecart)) : '') +
-      (nDbl ? alerte('doublon', 'Doublon probable', 'Voir') : '');
-    $('cptCaisse').querySelector('b').textContent = eur(c.solde);
-    $('cptLast').innerHTML = ops.slice(0, 3).map(function (o) { return opRow(o, marques); }).join('') || '<p class="empty" style="margin:8px 0 14px">Aucune opération cette saison. Touchez + pour commencer.</p>';
-    renderMembres(st, s, mem);
-    renderSync();
+  /* Points à regarder, seulement s'il y en a et quand la liste n'est pas filtrée. */
+  function renderAlertes(st, s, ops, marques) {
+    var nAtt = ops.filter(K.enAttente).length, nDbl = Object.keys(marques.doublons).length, nVer = st.depart ? ops.filter(K.aVerifier).length : 0;
+    var r = st.releves[st.releves.length - 1], cmp = r && (s === UI.saisonEnCours() || s === K.saisonOf(r.date)) && K.comparerReleve(st, r);
+    function alerte(id, txt, v) { return '<button type="button" class="soft" data-alert="' + id + '"><span>' + txt + '</span><span>' + v + '</span></button>'; }
+    $('cptAlerts').innerHTML = F.sens || F.mode || F.categorie || F.q || F.averif ? '' : (cmp && cmp.ecart ? alerte('releve', 'Écart avec le relevé du ' + fmtDate(cmp.date), signe(cmp.ecart)) : '') +
+      (nDbl ? alerte('doublon', 'Doublon probable', 'Voir') : '') +
+      (nAtt ? alerte('attente', nAtt > 1 ? nAtt + ' chèques à encaisser' : '1 chèque à encaisser', eur(K.totals(st, s).chequesAttente)) : '') +
+      (nVer ? alerte('verif', plur(nVer, 'opération') + ' à vérifier', 'Voir') : '');
   }
 
   function renderMembres(st, s, mem) {
     var mm = st.membres.filter(function (m) { return m.saison === s; });
     var du = mm.filter(function (m) { return !m.paye; }), ok = mm.filter(function (m) { return m.paye; }), rec = K.aReconduire(st, s);
-    $('cptMbN').textContent = mem.total ? mem.payes + ' sur ' + mem.total + ' à jour' : 'aucun';
+    $('cptMbN').textContent = mem.payes; $('cptMbT').textContent = 'sur ' + mem.total + ' à jour de cotisation'; $('cptMbJ').style.width = mem.total ? mem.payes / mem.total * 100 + '%' : 0;
     $('cptMembres').innerHTML =
-      (du.length ? '<p class="note" style="margin:0">Cotisations à recevoir</p>' + du.map(function (m) {
-        return '<div class="mb"><button type="button" data-mb="' + esc(m.id) + '">' + esc(m.prenom) + '</button><button type="button" class="pill" data-pay="' + esc(m.id) + '" aria-label="' + esc(m.prenom) + ' a payé">A payé</button></div>';
+      (du.length ? du.map(function (m) {
+        return '<div class="mb"><button type="button" data-mb="' + esc(m.id) + '">' + esc(m.prenom) + '</button><button type="button" class="pill" data-pay="' + esc(m.id) + '" aria-expanded="' + (payeur === m.id) + '" aria-label="' + esc(m.prenom) + ' a payé">A payé</button></div>' +
+          (payeur === m.id ? '<div class="payer">' + K.MODES.map(function (x) { return '<button type="button" data-mode="' + x + '">' + x.charAt(0).toUpperCase() + x.slice(1) + '</button>'; }).join('') + '<button type="button" class="link" data-plus>Autre date ou montant</button></div>' : '');
       }).join('') : (mm.length ? '<p class="note" style="margin:0">Tous les membres sont à jour.</p>' : '')) +
       (ok.length ? '<button type="button" class="link" id="cptPaid" aria-expanded="' + showPaid + '">' + (showPaid ? 'Masquer' : 'Voir') + ' ' + (ok.length > 1 ? 'les ' + ok.length + ' membres' : 'le membre') + ' à jour</button>' : '') +
       (showPaid ? ok.map(function (m) {
@@ -201,7 +203,8 @@
     var cats = K.CATEGORIES_RECETTES.concat(K.CATEGORIES_DEPENSES);
     ops.forEach(function (o) { if (cats.indexOf(o.categorie) < 0) cats.push(o.categorie); });
     options('cptFMode', 'Tous les modes', K.MODES, F.mode); options('cptFCat', 'Toutes catégories', cats, F.categorie);
-    if (F.mode || F.categorie) { $('cptMoreBox').hidden = false; $('cptMore').setAttribute('data-on', ''); } else $('cptMore').removeAttribute('data-on');
+    $('cptMore').textContent = F.averif ? 'À vérifier' : F.mode || F.categorie ? 'Filtré' : F.sens ? (F.sens === 'recette' ? 'Recettes' : 'Dépenses') : 'Filtrer';
+    $('cptMore').toggleAttribute('data-on', !!(F.averif || F.mode || F.categorie || F.sens));
     $('cptMore').setAttribute('aria-expanded', String(!$('cptMoreBox').hidden));
     if (document.activeElement !== $('cptQ')) $('cptQ').value = F.q;
 
@@ -302,8 +305,10 @@
       champMontant('Montant en euros', o && o.montant) +
       '<label class="lab" for="shLib" style="margin-top:6px">Description</label><input id="shLib" class="f" maxlength="80" placeholder="Tubes de volants, subvention…" value="' + esc(o ? o.libelle : '') + '">' +
       '<div class="lab">Payé par</div><div class="modes" id="shMode">' + UI.buttons(MODES_BTN) + '</div>' +
+      champCoche('shEnc', 'Chèque encaissé', o && o.pointe) +
+      '<button type="button" class="resume" id="shPlus" aria-controls="shPlusBox"' + (o ? ' hidden' : '') + '><span id="shResume"></span><b>Modifier</b></button><div id="shPlusBox"' + (o ? '' : ' hidden') + '>' +
       '<div class="pair"><div><label class="lab" for="shCat">Catégorie</label><select id="shCat" class="f"></select></div>' + champDate(o ? o.date : today()) + '</div>' +
-      champCoche('shEnc', 'Chèque encaissé', o && o.pointe) + champCoche('shVu', 'Vu sur le relevé de banque', o && o.verifie) + FIN +
+      champCoche('shVu', 'Vu sur le relevé de banque', o && o.verifie) + '</div>' + FIN +
       (o ? '<button type="button" class="del" id="shDel">Supprimer</button>' + histo(o.legacy || 'op', o.id) : '') + '</form>');
     function maj() { $('shEncL').hidden = !(sens.get() === 'recette' && mode.get() === 'chèque'); $('shVuL').hidden = mode.get() === 'espèces'; }
     $('shVu').addEventListener('change', function () { if (this.checked) $('shEnc').checked = true; });   // vu sur le relevé = encaissé
@@ -311,17 +316,21 @@
       var list = (sens.get() === 'recette' ? K.CATEGORIES_RECETTES : K.CATEGORIES_DEPENSES).slice();
       if (choisie && list.indexOf(choisie) < 0) list.push(choisie);   // ancienne catégorie conservée à la modification
       $('shCat').innerHTML = list.map(function (c) { return '<option' + (c === choisie ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('');
+      resume();
     }
     /* Nouvelle saisie : une dépense part en chèque (l'usage du club) ; pour une recette, le mode est à choisir, pour ne pas se tromper. */
     var sens = UI.choice($('shSens'), function (v) { cats(); if (!o) mode.set(v === 'depense' ? 'chèque' : null); maj(); });
     var mode = UI.choice($('shMode'), maj);
+    /* Catégorie et date sont résumées sur une ligne ; « Modifier » les déplie. */
+    function resume() { $('shResume').textContent = $('shCat').value + ', ' + ($('shDate').value === today() ? 'aujourd\'hui' : 'le ' + fmtDate($('shDate').value)); }
+    $('shPlus').addEventListener('click', function () { this.hidden = true; $('shPlusBox').hidden = false; $('shCat').focus(); });
     sens.set(o ? o.sens : 'depense'); mode.set(o ? o.mode : 'chèque'); cats(o && o.categorie); maj();
     if (!o) $('shAmt').focus();
     onSubmit(function () {
       var cheque = sens.get() === 'recette' && mode.get() === 'chèque';
       var d = { date: $('shDate').value, sens: sens.get(), libelle: $('shLib').value.trim(), montant: lireMontant($('shAmt').value), categorie: $('shCat').value, mode: mode.get(), pointe: cheque ? $('shEnc').checked : true };
       d.verifie = $('shVu').checked && d.mode !== 'espèces' && d.pointe;
-      if (erreurs(K.validateOp(d, today()).errors)) return;
+      if (erreurs(K.validateOp(d, today()).errors)) { if (!K.validDate(d.date, today())) $('shPlus').click(); return; }
       UI.closeSheet();
       if (o) ecrireOp(o, d); else record('op', newId(), d);
       toast(o ? 'Opération modifiée' : d.pointe ? 'Opération enregistrée' : 'Chèque enregistré, en attente');
@@ -360,6 +369,14 @@
       toast(!m ? 'Membre ajouté' : paye ? (dejaPaye ? 'Cotisation modifiée' : 'Cotisation enregistrée') : 'Membre modifié');
     });
     if (m) UI.confirmTwice($('shDel'), function () { UI.closeSheet(); record('membre', m.id, K.membreData(m), true); toast('Membre supprimé'); });
+  }
+
+  /* Cotisation payée aujourd'hui, au montant prévu : une touche sur le mode de paiement. */
+  function payer(modeChoisi) {
+    var m = find(state().membres, payeur); payeur = null; if (!m) return render();
+    var avant = K.membreData(m), d = Object.assign(K.membreData(m), { paye: true, mode: modeChoisi, date: today(), montant: Number(m.montant) || K.COTISATION_DEFAUT, verifie: false });
+    record('membre', m.id, d);
+    toast(m.prenom + ' : ' + eur(d.montant) + ', ' + modeChoisi, 'Annuler', function () { record('membre', m.id, avant); });
   }
 
   /* La caisse : la compter, ou déposer des espèces en banque. t = dépôt à modifier. */
@@ -457,7 +474,7 @@
 
   /* ---------- actions ---------- */
   function go(view, f) {
-    F = Object.assign({ sens: '', mode: '', categorie: '', q: '', averif: false }, f); $('cptMoreBox').hidden = true;
+    F = Object.assign({ sens: '', mode: '', categorie: '', q: '', averif: false }, f); $('cptMoreBox').hidden = true; payeur = null;
     UI.show('compta', view);
   }
 
@@ -468,7 +485,14 @@
       var b = e.target.closest('button'); if (!b) return;
       if (b.hasAttribute('data-op')) ouvrirOp(b.getAttribute('data-op'));
       else if (b.hasAttribute('data-mb')) membreSheet(find(state().membres, b.getAttribute('data-mb')));
-      else if (b.hasAttribute('data-pay')) membreSheet(find(state().membres, b.getAttribute('data-pay')), true);
+      else if (b.hasAttribute('data-pay')) { payeur = payeur === b.getAttribute('data-pay') ? null : b.getAttribute('data-pay'); render(); }
+      else if (b.hasAttribute('data-plus')) membreSheet(find(state().membres, payeur), true);
+      else if (b.hasAttribute('data-mode')) payer(b.getAttribute('data-mode'));
+      else if (b.hasAttribute('data-flux')) go('ops', { sens: b.getAttribute('data-flux') });
+      else if (b.id === 'cptAdd') opSheet(null);
+      else if (b.id === 'cptCaisse') caisseSheet();
+      else if (b.id === 'heroDepart') departSheet();
+      else if (b.getAttribute('data-alert') === 'verif') go('ops', { averif: true });
       else if (b.getAttribute('data-alert') === 'releve') releveSheet(state().releves.pop().date);
       else if (b.hasAttribute('data-alert')) go('ops', { q: b.getAttribute('data-alert') === 'doublon' ? 'doublon' : 'en attente' });
       else if (b.id === 'cptReleve') releveSheet();
@@ -476,20 +500,13 @@
       else if (b.hasAttribute('data-mois')) go('ops', { q: b.getAttribute('data-mois') });
       else if (b.hasAttribute('data-cat')) go('ops', { sens: b.getAttribute('data-sens'), categorie: b.getAttribute('data-cat') });
       else if (b.hasAttribute('data-f')) { var f = b.getAttribute('data-f'); F.averif = f === 'verif'; F.sens = F.averif ? '' : f; if (F.categorie && !K.filtrer(state().ops, { sens: F.sens, categorie: F.categorie }).length) F.categorie = ''; refiltrer(); }
-      else if (b.id === 'cptMore') { var box = $('cptMoreBox'); box.hidden = !box.hidden; if (box.hidden) F.mode = F.categorie = ''; refiltrer(); }
+      else if (b.id === 'cptMore') { var box = $('cptMoreBox'); box.hidden = !box.hidden; refiltrer(); }
       else if (b.id === 'cptPaid') { showPaid = !showPaid; render(); }
     });
-    $('cptRec').addEventListener('click', function () { go('ops', { sens: 'recette' }); });
-    $('cptDep').addEventListener('click', function () { go('ops', { sens: 'depense' }); });
-    $('cptMore').innerHTML = UI.icon('filtre');
+    $('regDepart').addEventListener('click', function () { $('reglages').close(); departSheet(); });
     $('cptQ').addEventListener('input', function () { F.q = this.value; refiltrer(); });
     $('cptFMode').addEventListener('change', function () { F.mode = this.value; refiltrer(); });
     $('cptFCat').addEventListener('change', function () { F.categorie = this.value; refiltrer(); });
-    $('cptAll').addEventListener('click', function () { go('ops'); });
-    $('cptCaisse').addEventListener('click', function () { caisseSheet(); });
-    $('heroCompta').addEventListener('click', function (e) {
-      if (e.target.id === 'heroDepart') departSheet(); else if (e.target.id === 'heroVerif') go('ops', { averif: true });
-    });
     $('cptAddMb').addEventListener('click', function () { membreSheet(null); });
     $('cptReconduire').addEventListener('click', function () {
       var list = K.aReconduire(state(), currentSeason());
@@ -497,7 +514,11 @@
       toast(plur(list.length, 'membre') + ' à marquer « A payé » au fil de l\'eau');
     });
     $('cptSyncBtn').addEventListener('click', function () {
-      sync().then(function (r) { toast(r.ok ? 'Sauvegarde à jour' : r.reason === 'config' ? 'Connexion à régler dans Volants, « Sauvegarde et sécurité »' : 'Échec : ' + r.reason); });
+      var m = $('backupMsg'); m.textContent = 'Synchronisation…';
+      Promise.all([window.__volants.sync(), sync()]).then(function (l) {
+        var ko = l.filter(function (r) { return !r.ok; })[0];
+        m.textContent = !ko ? 'Volants et compta à jour avec le Sheet.' : ko.reason === 'busy' ? 'Synchronisation déjà en cours.' : ko.reason === 'config' ? 'Renseignez d\'abord la connexion au Google Sheet, ci-dessus.' : 'Échec : ' + ko.reason;
+      });
     });
     $('cptExport').addEventListener('click', function () {
       UI.download('compta-sauvegarde-complete-' + today() + '.json', JSON.stringify({ app: 'compta', version: 1, exportedAt: new Date().toISOString(), events: events.map(function (e) { return { id: e.id, ts: e.ts, kind: e.kind, key: e.key, data: e.data, deleted: e.deleted }; }) }, null, 1), 'application/json');
@@ -528,10 +549,9 @@
   window.Compta = { sync: function () { return sync(); } };
 
   var mod = {
-    root: 'tabCompta', view: 'home', addLabel: 'Ajouter une opération',
-    nav: [['home', 'Accueil', 'home'], ['ops', 'Opérations', 'ops'], ['stats', 'Stats', 'stats']],
+    root: 'tabCompta', view: 'ops',
     seasons: function () { return K.saisonsFrom(events, today()); },
-    render: render, go: go, add: function () { opSheet(null); }, shown: function () { scheduleSync(300); }
+    render: render, go: go, reglages: renderReglages, shown: function () { scheduleSync(300); }
   };
   UI.register('compta', mod);
 

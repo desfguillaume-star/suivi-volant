@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#1f6b41" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#17482e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#edf4ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d120f" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -29,153 +29,140 @@
   </div>
 </div>
 
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="terrain" viewBox="-3 -3 140 67" overflow="visible"><path d="M0 0H134V61H0ZM0 4.6H134M0 56.4H134M7.6 0V61M126.4 0V61M47.2 0V61M86.8 0V61M0 30.5H47.2M86.8 30.5H134"/><path d="M67 -3V64" stroke-dasharray="2.5 1.8"/></symbol></svg>
 <div class="app">
-<header class="hero">
-  <svg class="court" data-tab="volants" aria-hidden="true" viewBox="0 0 390 400" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="3"><path vector-effect="non-scaling-stroke" d="M24 -10V410M366 -10V410M-10 96H400M-10 250H400M195 -10V96M195 250V410"/></svg>
-  <svg class="court" data-tab="compta" hidden aria-hidden="true" viewBox="0 0 390 400" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="3"><path vector-effect="non-scaling-stroke" d="M210 -10V410M236 -10V410M210 96H400M318 96V410M210 214H400"/></svg>
-  <div class="hero-top">
-    <div class="tabs" role="group" aria-label="Espaces">
-      <button class="tab" data-t="volants" type="button" aria-pressed="true">Volants</button>
-      <button class="tab" data-t="compta" type="button" aria-pressed="false">Compta</button>
-    </div>
-    <select id="season" class="season" aria-label="Saison affichée"></select>
-  </div>
-  <div data-tab="volants" id="heroVolants">
-    <h1 id="volTitle" hidden></h1>
-    <form id="ask" class="ask" novalidate autocomplete="off" hidden>
-      <div class="d" id="askDate"></div>
-      <label for="askN">Combien de joueurs ?</label>
-      <div class="stepper">
-        <button type="button" data-step="-1" aria-label="Un joueur de moins"></button>
-        <input id="askN" class="num" inputmode="numeric" maxlength="2" placeholder="?" enterkeyhint="done">
-        <button type="button" data-step="1" aria-label="Un joueur de plus"></button>
-      </div>
-      <div class="ask-msg" id="askMsg" aria-live="polite"></div>
-      <button class="save" id="askSave" type="submit">Enregistrer la séance</button>
-      <div class="ask-foot"><button type="button" class="hero-link" id="askNone">Pas de séance ce jour-là</button><button type="button" class="hero-link rest" id="askRest"></button></div>
-    </form>
-    <div class="hero-big" id="volOk" hidden><div class="l">En moyenne sur la saison</div><div class="v" id="volAvg"></div><div class="t" id="volNext"></div></div>
-  </div>
-  <div data-tab="compta" id="heroCompta" hidden></div>
+<header class="top">
+  <h1 id="title"></h1>
+  <button type="button" class="reg" id="btnReg" aria-label="Réglages, saison et sauvegarde"><span id="seasonShort"></span></button>
 </header>
 
 <main class="scroll" id="scroll">
 <div id="fatal" hidden></div>
+<div class="seg" id="bilanSeg" role="group" aria-label="Bilan affiché" hidden><button type="button" data-t="volants">Volants</button><button type="button" data-t="compta">Argent</button></div>
+
 <div data-tab="volants" id="tabVolants">
   <div data-view="home">
-    <button type="button" class="line alert" id="syncAlert" style="border-top:0" hidden></button>
-    <div class="tubes">
-      <div><b id="volTubes"></b><span id="volSub"></span></div>
-      <button type="button" class="pill" id="btnTubes">+ Tubes</button>
-    </div>
-    <div class="sec" style="margin-top:8px"><h2>Dernières séances</h2><button type="button" class="link" id="volAll">Tout voir</button></div>
-    <div id="volLast"></div>
-    <details class="acc" id="histCard" style="margin-top:10px">
-      <summary><span>Historique des modifications</span></summary>
-      <div>
-        <p class="note">Rien n'est jamais effacé : chaque ajout, modification ou suppression est conservé et peut être rétabli.</p>
-        <div id="hist"></div>
-      </div>
-    </details>
-    <details class="acc" id="backupCard">
-      <summary><span>Sauvegarde et sécurité</span><span class="r" id="syncR"><span id="syncBadge"></span></span></summary>
-      <div>
-        <p class="note" id="backupInfo"></p>
-        <label class="lab" for="cUrl">Adresse du script Google, celle en « /exec »</label>
-        <input id="cUrl" class="f" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off" spellcheck="false">
-        <label class="lab" for="cToken">Code secret, le même que dans le script</label>
-        <input id="cToken" class="f" type="text" autocapitalize="off" autocorrect="off" spellcheck="false">
-        <div class="btns">
-          <button class="pill" id="btnSync" type="button">Enregistrer et synchroniser</button>
-          <button class="pill quiet" id="btnRestore" type="button">Restaurer depuis le Sheet</button>
-          <button class="pill quiet" id="btnExport" type="button">Exporter (JSON)</button>
-          <button class="pill quiet" id="btnCsv" type="button">Exporter (CSV)</button>
-          <button class="pill quiet" id="btnImport" type="button">Importer…</button>
-          <button class="pill quiet" id="lockToggle" type="button">Désactiver le verrou</button>
-          <input id="fileImport" type="file" accept=".json,application/json" hidden>
-        </div>
-        <p id="backupMsg" class="note" role="status" style="margin:10px 0 0"></p>
-        <p class="note" id="lockState" style="margin:4px 0 0"></p>
-      </div>
-    </details>
+    <button type="button" class="soft warn" id="syncAlert" style="margin-bottom:12px" hidden></button>
+    <section class="hero">
+      <svg class="terrain coin" aria-hidden="true" viewBox="-3 -3 140 67"><use href="#terrain"/></svg>
+      <div class="d" id="volDate"></div>
+      <div class="q" id="volSub"></div>
+      <form id="ask" novalidate autocomplete="off">
+        <div class="pad" id="pad" role="group" aria-label="Nombre de joueurs"><input id="askN" inputmode="numeric" maxlength="2" placeholder="…" aria-label="Un autre nombre de joueurs" enterkeyhint="done"></div>
+        <div class="tub" id="askT" role="group" aria-label="Tubes sortis"><span>Tubes</span></div>
+        <div class="ask-msg" id="askMsg" aria-live="polite"></div>
+        <button class="save" id="askSave" type="submit">Enregistrer</button>
+        <button type="button" class="hero-link" id="askNone">Pas de séance ce jour-là</button>
+      </form>
+    </section>
+    <section class="card">
+      <div id="volRegler"></div>
+      <div class="sum"><span id="volNb"></span><button type="button" class="link" id="volTubes"></button></div>
+      <div id="volList"></div>
+      <button type="button" class="wide" id="volAutre">Ajouter une autre date</button>
+    </section>
   </div>
-  <div data-view="sea" hidden>
-    <div class="sticky"><div class="chips" id="volFilters"></div></div>
-    <div id="volList"></div>
-  </div>
-  <div data-view="stats" hidden>
-    <h2 class="st">Budget volants sur un an</h2>
+  <div data-view="stats" hidden><section class="card">
+    <h2 class="st" style="margin-top:0">Budget volants sur un an</h2>
     <div class="huge" id="stBudget"></div>
     <p class="note" id="stNote" style="margin:6px 0 12px"></p>
     <div class="line"><label for="sPrice">Prix d'un tube (€)</label><input id="sPrice" class="f prix" inputmode="decimal" autocomplete="off"></div>
-    <div id="stLines"></div>
     <h2 class="st" style="margin-bottom:10px">Joueurs à chaque séance</h2>
     <div id="stBars"></div>
     <h2 class="st">Lundi ou vendredi</h2>
     <div id="stDays"></div>
-  </div>
+    <h2 class="st">En moyenne et au total</h2>
+    <div id="stLines"></div>
+  </section></div>
 </div>
 
 <div data-tab="compta" id="tabCompta" hidden>
-  <div data-view="home">
-    <div class="two">
-      <button type="button" class="flow in" id="cptRec"><span class="l">Recettes</span><b></b><i></i></button>
-      <button type="button" class="flow out" id="cptDep"><span class="l">Dépenses</span><b></b><i></i></button>
-    </div>
-    <div id="cptAlerts"></div>
-    <div class="line" id="cptRes" hidden><span>Résultat de la saison</span><b></b></div>
-    <button type="button" class="line last" id="cptCaisse"><span>Caisse</span><b></b></button>
-    <div class="sec"><h2>Dernières opérations</h2><button type="button" class="link" id="cptAll">Tout voir</button></div>
-    <div id="cptLast"></div>
-    <details class="acc" id="cptMbAcc" style="margin-top:10px">
-      <summary><span>Membres</span><span class="r"><span id="cptMbN"></span></span></summary>
-      <div>
-        <div id="cptMembres"></div>
-        <div class="btns"><button class="pill" id="cptAddMb" type="button">+ Ajouter un membre</button><button class="pill" id="cptReconduire" type="button" hidden></button></div>
-        <p class="note" style="margin:12px 0 0">Une cotisation payée est comptée automatiquement en recette « Adhésions » : ne la saisissez pas une seconde fois.</p>
-      </div>
-    </details>
-    <details class="acc" id="cptSaveAcc">
-      <summary><span>Sauvegarde et export</span><span class="r" id="cptSyncR"><span id="cptSync"></span></span></summary>
-      <div>
-        <p class="note">La compta utilise la même connexion au Google Sheet que les volants (Volants, « Sauvegarde et sécurité »).</p>
-        <p class="note warn" id="cptScript" hidden>Le solde de départ, les relevés et les dépôts d'espèces restent sur ce téléphone tant que le script du Google Sheet (Code.gs) n'est pas mis à jour.</p>
-        <div class="btns">
-          <button class="pill" id="cptSyncBtn" type="button">Synchroniser</button>
-          <button class="pill quiet" id="cptCsv" type="button">Récap pour l'AG (CSV)</button>
-          <button class="pill quiet" id="cptExport" type="button">Exporter (JSON)</button>
-          <button class="pill quiet" id="cptImport" type="button">Importer…</button>
-        </div>
-        <input id="cptFile" type="file" accept=".json,application/json" hidden>
-        <p id="cptImportMsg" class="note" role="status" style="margin:10px 0 0"></p>
-      </div>
-    </details>
-  </div>
-  <div data-view="ops" hidden>
-    <div class="sticky">
+  <div data-view="ops">
+    <section class="hero" id="heroCompta"></section>
+    <section class="card">
       <div class="find">
         <label for="cptQ" class="vh">Rechercher une opération</label>
-        <input id="cptQ" class="f" type="search" placeholder="Nom, montant, chèque…" autocomplete="off" enterkeyhint="search">
-        <button type="button" id="cptMore" aria-label="Filtrer par mode de paiement et catégorie" aria-expanded="false" aria-controls="cptMoreBox"></button>
+        <input id="cptQ" class="f" type="search" placeholder="Rechercher" autocomplete="off" enterkeyhint="search">
+        <button type="button" id="cptMore" aria-expanded="false" aria-controls="cptMoreBox"></button>
       </div>
-      <div class="pair" id="cptMoreBox" hidden>
-        <select id="cptFMode" class="f" aria-label="Mode de paiement"></select>
-        <select id="cptFCat" class="f" aria-label="Catégorie"></select>
+      <div id="cptMoreBox" hidden>
+        <div class="chips" id="cptFilters"></div>
+        <div class="pair"><select id="cptFMode" class="f" aria-label="Mode de paiement"></select><select id="cptFCat" class="f" aria-label="Catégorie"></select></div>
       </div>
-      <div class="chips" id="cptFilters" style="margin-top:10px"></div>
+      <div id="cptAlerts"></div>
+      <button type="button" class="wide" id="cptReleve" style="margin-top:12px" hidden>Comparer avec un relevé de banque</button>
       <div class="sum"><span id="cptNb"></span><b id="cptSum"></b></div>
-    </div>
-    <button type="button" class="wide" id="cptReleve" style="margin-top:4px" hidden>Comparer avec un relevé de banque</button>
-    <div id="cptOps"></div>
+      <div id="cptOps"></div>
+    </section>
   </div>
-  <div data-view="stats" hidden>
-    <div id="cptStats"></div>
+  <div data-view="membres" hidden>
+    <section class="card">
+      <div class="mbn"><b id="cptMbN"></b><span id="cptMbT"></span></div>
+      <div class="jauge"><i id="cptMbJ"></i></div>
+      <div id="cptMembres"></div>
+      <div class="btns"><button class="pill" id="cptAddMb" type="button">+ Ajouter un membre</button><button class="pill quiet" id="cptReconduire" type="button" hidden></button></div>
+      <p class="note" style="margin:14px 0 0">Une cotisation payée est comptée automatiquement en recette « Adhésions » : ne la saisissez pas une seconde fois.</p>
+    </section>
+    <svg class="terrain fond" aria-hidden="true" viewBox="-3 -3 140 67"><use href="#terrain"/></svg>
   </div>
+  <div data-view="stats" hidden><section class="card" id="cptStats"></section></div>
 </div>
 </main>
-<nav class="nav" id="nav"></nav>
+<nav class="nav" id="nav" aria-label="Écrans"></nav>
 </div>
 
+<dialog class="sheet" id="reglages" aria-labelledby="regTitle">
+  <div class="sh-top"><h2 id="regTitle">Réglages</h2><button type="button" class="sh-x" data-close aria-label="Fermer"></button></div>
+  <label class="saison"><span>Saison affichée</span><select id="season" class="f"></select></label>
+  <div class="sauve">
+    <div><b>Google Sheet</b><span id="syncR">Volants : <span id="syncBadge"></span></span><span id="cptSyncR">Compta : <span id="cptSync"></span></span></div>
+    <button class="save" id="cptSyncBtn" type="button">Synchroniser</button>
+  </div>
+  <p class="note warn" id="cptScript" hidden>Le solde de départ, les relevés et les dépôts d'espèces restent sur ce téléphone tant que le script du Google Sheet (Code.gs) n'est pas mis à jour.</p>
+  <details class="acc" id="histCard">
+    <summary><span>Historique des séances et des tubes</span></summary>
+    <div>
+      <p class="note">Rien n'est jamais effacé : chaque ajout, modification ou suppression est conservé et peut être rétabli.</p>
+      <div id="hist"></div>
+    </div>
+  </details>
+  <details class="acc">
+    <summary><span>Exporter</span></summary>
+    <div class="btns">
+      <button class="pill quiet" id="cptCsv" type="button">Récap pour l'AG (CSV)</button>
+      <button class="pill quiet" id="btnCsv" type="button">Séances (CSV)</button>
+      <button class="pill quiet" id="btnExport" type="button">Sauvegarde Volants (JSON)</button>
+      <button class="pill quiet" id="cptExport" type="button">Sauvegarde Compta (JSON)</button>
+    </div>
+  </details>
+  <details class="acc">
+    <summary><span>Importer ou restaurer</span></summary>
+    <div>
+      <div class="btns">
+        <button class="pill quiet" id="btnImport" type="button">Importer Volants…</button>
+        <button class="pill quiet" id="cptImport" type="button">Importer Compta…</button>
+        <button class="pill quiet" id="btnRestore" type="button">Restaurer depuis le Sheet</button>
+      </div>
+      <input id="fileImport" type="file" accept=".json,application/json" hidden>
+      <input id="cptFile" type="file" accept=".json,application/json" hidden>
+      <p id="cptImportMsg" class="note" role="status" style="margin:10px 0 0"></p>
+    </div>
+  </details>
+  <button type="button" class="line" id="regDepart"><span>Solde de départ</span><b></b></button>
+  <details class="acc" id="backupCard">
+    <summary><span>Connexion au Google Sheet</span></summary>
+    <div>
+      <p class="note" id="backupInfo"></p>
+      <label class="lab" for="cUrl">Adresse du script Google, celle en « /exec »</label>
+      <input id="cUrl" class="f" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label class="lab" for="cToken">Code secret, le même que dans le script</label>
+      <input id="cToken" class="f" type="text" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <div class="btns"><button class="pill" id="btnSync" type="button">Enregistrer et synchroniser</button></div>
+    </div>
+  </details>
+  <p id="backupMsg" class="note" role="status" style="margin:10px 0 0"></p>
+  <div class="line"><span id="lockState"></span><button class="pill quiet" id="lockToggle" type="button">Désactiver le verrou</button></div>
+</dialog>
 <dialog class="sheet" id="sheet" aria-labelledby="shTitle"></dialog>
 <div class="toast" id="toast" role="status"><span id="toastText"></span><button id="toastBtn" type="button" hidden>Annuler</button></div>
 
