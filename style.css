@@ -204,3 +204,8 @@ h2.st{margin:24px 0 6px} .card>h2.st:first-child{margin-top:0}
 .saison{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:60px;font-weight:600} .saison .f{width:auto;font-weight:500}
 .sauve{display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--soft);border-radius:18px;padding:12px 12px 12px 16px;margin:6px 0 10px} .sauve b{display:block;color:var(--soft-ink);font-weight:600} .sauve span{font-size:14px;color:var(--mute2)} .sauve div>span{display:block} .sauve .warn,.sauve .warn span{color:var(--warn)}
 .sauve .save{width:auto;min-height:44px;margin:0;padding:0 16px;border-radius:22px;font-size:15px}
+
+/* Séances : historique repliable */
+.acc.seul{border-top:0;margin:-8px 0 -10px} #volRegler:not(:empty)+.acc.seul{margin-top:6px} .acc.seul>summary{font-size:17px;font-weight:600} .acc.seul>summary .r{font-size:15px}
+.ask-foot{display:flex;justify-content:space-between;gap:12px;padding:0 4px} .ask-foot .hero-link{margin:0}
+.hero{padding-bottom:16px} .ask-foot{margin-bottom:-6px}

@@ -47,19 +47,24 @@
       <svg class="terrain coin" aria-hidden="true" viewBox="-3 -3 140 67"><use href="#terrain"/></svg>
       <div class="d" id="volDate"></div>
       <div class="q" id="volSub"></div>
+      <button type="button" class="save" id="volAutre">+ Ajouter une séance</button>
       <form id="ask" novalidate autocomplete="off">
         <div class="pad" id="pad" role="group" aria-label="Nombre de joueurs"><input id="askN" inputmode="numeric" maxlength="2" placeholder="…" aria-label="Un autre nombre de joueurs" enterkeyhint="done"></div>
         <div class="tub" id="askT" role="group" aria-label="Tubes sortis"><span>Tubes</span></div>
         <div class="ask-msg" id="askMsg" aria-live="polite"></div>
         <button class="save" id="askSave" type="submit">Enregistrer</button>
-        <button type="button" class="hero-link" id="askNone">Pas de séance ce jour-là</button>
+        <div class="ask-foot" id="askFoot"><button type="button" class="hero-link" id="askNone">Pas de séance ce jour-là</button><button type="button" class="hero-link" id="askAutre">Autre date</button></div>
       </form>
     </section>
     <section class="card">
       <div id="volRegler"></div>
-      <div class="sum"><span id="volNb"></span><button type="button" class="link" id="volTubes"></button></div>
-      <div id="volList"></div>
-      <button type="button" class="wide" id="volAutre">Ajouter une autre date</button>
+      <details class="acc seul" id="volHist">
+        <summary><span>Historique</span><span class="r" id="volNb"><span></span></span></summary>
+        <div>
+          <div class="sum"><span id="volMoy"></span><button type="button" class="link" id="volTubes"></button></div>
+          <div id="volList"></div>
+        </div>
+      </details>
     </section>
   </div>
   <div data-view="stats" hidden><section class="card">
