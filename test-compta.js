@@ -80,12 +80,6 @@ assert.deepStrictEqual(K.totals(sb, '2026/2027'), K.totals(st, '2026/2027'), 'un
 assert.ok(K.saisonsFrom(evb, '2026-12-23').indexOf('2024/2025') < 0, 'la date du solde de départ n\'ouvre pas de saison');
 assert.strictEqual(K.mergeEvents([], evb).length, evb.length, 'les nouvelles fiches passent la fusion');
 assert.ok(K.recapCsv(sb, '2026/2027', '2026-12-23').indexOf('Solde en banque au 23/12/2026;934,2') >= 0);
-// achat débité avant le solde de départ mais rattaché à la saison : compté dans la saison, pas une seconde fois en banque
-var eva = evb.concat([ev('op', 'av', { date: '2025-08-23', saison: '2025/2026', sens: 'depense', libelle: 'Volants d\'août', montant: 70, categorie: 'Volants', mode: 'chèque', pointe: true, verifie: true })]);
-var sa = K.computeState(eva), ba = ctx.donneesDepuis_(eva);
-assert.strictEqual(K.totals(sa, '2025/2026').depenses, 170); assert.strictEqual(ctx.sommeCategorie_(ba, 'Volants', '2025/2026', false), 70);
-assert.strictEqual(K.banque(sa, '2026-12-31'), 934.2); assert.strictEqual(ctx.soldeBanque_(ba, '2026-12-31'), 934.2);
-assert.ok(K.saisonsFrom(eva, '2026-12-23').indexOf('2024/2025') < 0); assert.strictEqual(K.opData(sa.ops[0]).saison, '2025/2026');
 // comparaison avec un relevé
 var cr = K.comparerReleve(sb, { date: '2026-12-31', montant: 934.2 });
 assert.strictEqual(cr.ecart, 0); assert.strictEqual(cr.aCocher.length, 5, 'à cocher : salle, tubes, Marie, Luc, dépôt');

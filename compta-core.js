@@ -39,7 +39,7 @@
     set[cur] = true;
     /* Toutes les saisons depuis le début de la compta, même sans écriture encore. */
     for (var s = saisonOf(DEBUT_COMPTA); s <= cur; s = saisonOf(addDays(saisonBounds(s).fin, 1))) set[s] = true;
-    events.forEach(function (e) { if (e.kind !== 'depart' && e.data && DATE_RE.test(e.data.date || '')) set[e.data.saison || saisonOf(e.data.date)] = true; });
+    events.forEach(function (e) { if (e.kind !== 'depart' && e.data && DATE_RE.test(e.data.date || '')) set[saisonOf(e.data.date)] = true; });
     return Object.keys(set).sort();
   }
 
@@ -48,9 +48,7 @@
 
   /* Données enregistrées d'une fiche, sans les champs calculés. Tout nouveau champ s'ajoute ici, sinon il se perd à la modification. */
   function opData(o) {
-    var d = { date: o.date, sens: o.sens, libelle: o.libelle, montant: o.montant, categorie: o.categorie, mode: o.mode, pointe: !!o.pointe, verifie: !!o.verifie };
-    if (o.saison) d.saison = o.saison;   // opération rattachée à une autre saison que sa date (achat d'août pour la rentrée)
-    return d;
+    return { date: o.date, sens: o.sens, libelle: o.libelle, montant: o.montant, categorie: o.categorie, mode: o.mode, pointe: !!o.pointe, verifie: !!o.verifie };
   }
   function membreData(m) {
     return { prenom: m.prenom, saison: m.saison, paye: !!m.paye, mode: m.mode || 'virement', montant: m.montant, date: m.date, verifie: !!m.verifie };

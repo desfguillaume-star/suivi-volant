@@ -319,9 +319,7 @@
       var cheque = sens.get() === 'recette' && mode.get() === 'chèque';
       var d = { date: $('shDate').value, sens: sens.get(), libelle: $('shLib').value.trim(), montant: lireMontant($('shAmt').value), categorie: $('shCat').value, mode: mode.get(), pointe: cheque ? $('shEnc').checked : true };
       d.verifie = $('shVu').checked && d.mode !== 'espèces' && d.pointe;
-      var memeDate = o && d.date === o.date;   // date inchangée : ni rejugée, ni détachée de sa saison
-      if (memeDate && o.saison) d.saison = o.saison;
-      if (erreurs(K.validateOp(memeDate ? Object.assign({}, d, { date: today() }) : d, today()).errors)) return;
+      if (erreurs(K.validateOp(d, today()).errors)) return;
       UI.closeSheet();
       if (o) ecrireOp(o, d); else record('op', newId(), d);
       toast(o ? 'Opération modifiée' : d.pointe ? 'Opération enregistrée' : 'Chèque enregistré, en attente');
