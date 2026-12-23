@@ -10,63 +10,6 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
 <title>La Plume Beynatoise</title>
-<!--LEGACY--><style>
-#tabVolants{--card:var(--bg);--accent-soft:var(--soft);--accent-ink:#fff;--bar:var(--light);--ok:var(--accent)}
-#tabVolants{
-h2{font-size:13px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);font-weight:600}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
-.badge{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:5px 11px;font-size:12px;background:var(--accent-soft);color:var(--ok);white-space:nowrap;border:0;min-height:32px}
-.badge.warn{background:var(--warn-soft);color:var(--warn);font-weight:600}
-.kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-@media(min-width:560px){.kpis{grid-template-columns:repeat(4,1fr)}}
-.kpi{background:var(--bg);border-radius:10px;padding:9px 11px}
-.kpi b{display:block;font-size:22px;line-height:1.15;font-variant-numeric:tabular-nums}
-.kpi span{font-size:12px;color:var(--mute)}
-form.row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;align-items:end}
-@media(max-width:480px){form.row{grid-template-columns:1fr 1fr}form.row .full{grid-column:1/-1}}
-label{display:block;font-size:12px;color:var(--mute);margin-bottom:4px}
-input,textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:46px}
-input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
-button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 14px;min-height:46px}
-button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
-button.small{min-height:36px;padding:4px 11px;font-size:13px}
-button.danger{color:var(--warn);border-color:var(--warn)}
-button:disabled{opacity:.5}
-.actions[hidden],.card[hidden]{display:none}
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
-button.big{min-height:56px;font-size:17px;font-weight:600;border-radius:14px}
-.panel{border-color:var(--accent);border-width:2px}
-.panel[hidden]{display:none}
-.dateline{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;font-size:18px}
-input.huge::-webkit-outer-spin-button,input.huge::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
-input.huge{-moz-appearance:textfield;appearance:textfield;font-size:28px;text-align:center;min-height:62px;font-weight:600}
-.stepper{display:grid;grid-template-columns:62px 1fr 62px;gap:8px}
-.stepper button{font-size:28px;min-height:62px;padding:0}
-.hint{font-size:12px;color:var(--mute);margin-top:8px}
-.msg{font-size:13px;margin-top:8px;color:var(--warn)}
-.item{display:grid;grid-template-columns:86px 1fr auto;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
-.item:first-child{border-top:0}
-.item .d{font-variant-numeric:tabular-nums;font-weight:600;font-size:15px}
-.bar{height:20px;background:var(--bg);border-radius:6px;position:relative;overflow:hidden}
-.bar i{position:absolute;inset:0 auto 0 0;background:var(--bar);border-radius:6px}
-.bar em{position:absolute;left:8px;top:0;line-height:20px;font-size:12px;font-style:normal}
-.tag{display:inline-block;background:var(--accent-soft);color:var(--ok);border-radius:99px;font-size:12px;padding:1px 8px}
-.acts{display:flex;gap:6px}
-.proj{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-@media(min-width:560px){.proj{grid-template-columns:repeat(3,1fr)}}
-.settings{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
-.note{font-size:13px;color:var(--mute);margin-top:10px}
-.empty{color:var(--mute);padding:8px 0}
-details.card summary{cursor:pointer;font-weight:600;list-style:none;min-height:30px;display:flex;align-items:center;justify-content:space-between}
-.count{font-weight:400;color:var(--mute);font-size:13px;margin-left:4px}
-details.card summary::after{content:"▾";color:var(--mute)}
-details[open].card summary::after{content:"▴"}
-.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.hist{font-size:13px;padding:7px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;align-items:center}
-.hist:first-child{border-top:0}
-.tag.warn{background:var(--warn-soft);color:var(--warn)}
-}
-</style><!--/LEGACY-->
 </head>
 <body>
 <div id="lock" class="lock" hidden>
@@ -97,130 +40,81 @@ details[open].card summary::after{content:"▴"}
     </div>
     <select id="season" class="season" aria-label="Saison affichée"></select>
   </div>
-  <div data-tab="volants" id="heroVolants"><h1>Volants</h1></div>
+  <div data-tab="volants" id="heroVolants">
+    <h1 id="volTitle" hidden></h1>
+    <form id="ask" class="ask" novalidate autocomplete="off" hidden>
+      <div class="d" id="askDate"></div>
+      <label for="askN">Combien de joueurs ?</label>
+      <div class="stepper">
+        <button type="button" data-step="-1" aria-label="Un joueur de moins"></button>
+        <input id="askN" class="num" inputmode="numeric" maxlength="2" placeholder="?" enterkeyhint="done">
+        <button type="button" data-step="1" aria-label="Un joueur de plus"></button>
+      </div>
+      <div class="ask-msg" id="askMsg" aria-live="polite"></div>
+      <button class="save" id="askSave" type="submit">Enregistrer la séance</button>
+      <div class="ask-foot"><button type="button" class="hero-link" id="askNone">Pas de séance ce jour-là</button><button type="button" class="hero-link rest" id="askRest"></button></div>
+    </form>
+    <div class="hero-big" id="volOk" hidden><div class="l">En moyenne sur la saison</div><div class="v" id="volAvg"></div><div class="t" id="volNext"></div></div>
+  </div>
   <div data-tab="compta" id="heroCompta" hidden></div>
 </header>
 
 <main class="scroll" id="scroll">
 <div id="fatal" hidden></div>
-<!--VOLANTS-->
 <div data-tab="volants" id="tabVolants">
-  <div style="text-align:right;margin:14px 0"><button id="syncBadge" class="badge" type="button">…</button></div>
-
-
-  <div class="actions" id="actions">
-    <button class="primary big" id="btnNewSession" type="button">＋ Nouvelle séance</button>
-    <button class="big" id="btnNewRestock" type="button">＋ Restock</button>
+  <div data-view="home">
+    <button type="button" class="line alert" id="syncAlert" style="border-top:0" hidden></button>
+    <div class="tubes">
+      <div><b id="volTubes"></b><span id="volSub"></span></div>
+      <button type="button" class="pill" id="btnTubes">+ Tubes</button>
+    </div>
+    <div class="sec" style="margin-top:8px"><h2>Dernières séances</h2><button type="button" class="link" id="volAll">Tout voir</button></div>
+    <div id="volLast"></div>
+    <details class="acc" id="histCard" style="margin-top:10px">
+      <summary><span>Historique des modifications</span></summary>
+      <div>
+        <p class="note">Rien n'est jamais effacé : chaque ajout, modification ou suppression est conservé et peut être rétabli.</p>
+        <div id="hist"></div>
+      </div>
+    </details>
+    <details class="acc" id="backupCard">
+      <summary><span>Sauvegarde et sécurité</span><span class="r" id="syncR"><span id="syncBadge"></span></span></summary>
+      <div>
+        <p class="note" id="backupInfo"></p>
+        <label class="lab" for="cUrl">Adresse du script Google, celle en « /exec »</label>
+        <input id="cUrl" class="f" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <label class="lab" for="cToken">Code secret, le même que dans le script</label>
+        <input id="cToken" class="f" type="text" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <div class="btns">
+          <button class="pill" id="btnSync" type="button">Enregistrer et synchroniser</button>
+          <button class="pill quiet" id="btnRestore" type="button">Restaurer depuis le Sheet</button>
+          <button class="pill quiet" id="btnExport" type="button">Exporter (JSON)</button>
+          <button class="pill quiet" id="btnCsv" type="button">Exporter (CSV)</button>
+          <button class="pill quiet" id="btnImport" type="button">Importer…</button>
+          <button class="pill quiet" id="lockToggle" type="button">Désactiver le verrou</button>
+          <input id="fileImport" type="file" accept=".json,application/json" hidden>
+        </div>
+        <p id="backupMsg" class="note" role="status" style="margin:10px 0 0"></p>
+        <p class="note" id="lockState" style="margin:4px 0 0"></p>
+      </div>
+    </details>
   </div>
-
-  <section class="card" id="missingCard" hidden>
-    <h2 id="missingTitle">À régler</h2>
-    <div id="missingList"></div>
-    <div class="hint">Lundi ou vendredi sans séance saisie : ajoutez-la, ou indiquez qu'il n'y avait pas séance (vacances, salle fermée…).</div>
-    <div class="btns"><button class="small" id="btnIgnoreAll" type="button">Tout marquer « pas de séance »</button></div>
-  </section>
-
-  <section class="card">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
-      <h2 style="margin:0">Bilan de la saison</h2>
-    </div>
-    <div class="kpis" id="kpis"></div>
-  </section>
-
-
-  <section class="card panel" id="sessionPanel" hidden>
-    <h2 id="formTitle">Nouvelle séance</h2>
-    <form id="form" autocomplete="off" novalidate>
-      <div class="dateline">
-        <b id="dateLabel"></b>
-        <button type="button" class="small" id="btnChangeDate">Changer la date</button>
-      </div>
-      <input id="fDate" type="date" hidden>
-      <label for="fPlayers">Nombre de joueurs</label>
-      <input id="fPlayers" class="huge" type="number" inputmode="numeric" min="0" max="60" placeholder="ex. 13" enterkeyhint="done">
-      <div style="display:flex;gap:8px;margin-top:12px">
-        <button class="primary" id="saveBtn" type="submit" style="flex:1">Enregistrer la séance</button>
-        <button type="button" id="cancelBtn">Annuler</button>
-      </div>
-    </form>
-    <div id="formMsg" class="msg" hidden></div>
-  </section>
-
-  <section class="card panel" id="restockPanel" hidden>
-    <h2>Restock : tubes mis à disposition des joueurs</h2>
-    <form id="restockForm" autocomplete="off" novalidate>
-      <div class="dateline"><b id="restockDateLabel"></b><button type="button" class="small" id="rChangeDate">Changer la date</button></div>
-      <input id="rDate" type="date" hidden style="margin-bottom:12px">
-      <label for="rTubes">Nombre de tubes</label>
-      <div class="stepper">
-        <button type="button" id="rMinus" aria-label="Moins un tube">−</button>
-        <input id="rTubes" class="huge" type="number" inputmode="numeric" min="1" max="40" value="1">
-        <button type="button" id="rPlus" aria-label="Plus un tube">＋</button>
-      </div>
-      <div style="display:flex;gap:8px;margin-top:12px">
-        <button class="primary" id="restockSave" type="submit" style="flex:1">Ajouter les tubes</button>
-        <button type="button" id="restockCancel">Annuler</button>
-      </div>
-    </form>
-    <div id="restockMsg" class="msg" hidden></div>
-    <div class="hint">Il s'agit des tubes sortis du stock pour les joueurs, pas du stock total.</div>
-  </section>
-
-  <section class="card">
-    <h2>Projection sur l'année</h2>
-    <div class="proj" id="proj"></div>
-    <div class="settings">
-      <div><label for="sPrice">Prix du tube (€)</label><input id="sPrice" type="number" inputmode="decimal" step="0.01" min="0"></div>
-    </div>
-    <div class="note" id="projNote"></div>
-  </section>
-
-  <details class="card" id="sessCard">
-    <summary><span>Séances <span class="count" id="sessCount"></span></span></summary>
-    <div id="list" style="margin-top:8px"><div class="empty">Chargement…</div></div>
-  </details>
-
-  <details class="card" id="restockCard">
-    <summary><span>Tubes mis à disposition <span class="count" id="restockCount"></span></span></summary>
-    <div id="restockList" style="margin-top:8px"><div class="empty">Chargement…</div></div>
-  </details>
-
-  <details class="card" id="backupCard">
-    <summary>Sauvegarde et sécurité</summary>
-    <div class="note" id="backupInfo"></div>
-    <div style="margin-top:12px">
-      <div class="hint" style="margin:0 0 8px">Adresse : celle en « /exec » (Apps Script > Déployer > Gérer les déploiements). Code : le mot de passe choisi dans le script.</div>
-      <label for="cUrl">Adresse du script Google (Apps Script)</label>
-      <input id="cUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off" spellcheck="false">
-    </div>
-    <div style="margin-top:10px">
-      <label for="cToken">Code secret</label>
-      <input id="cToken" type="text" placeholder="le même que dans le script" autocapitalize="off" autocorrect="off" spellcheck="false">
-    </div>
-    <div class="btns">
-      <button class="primary small" id="btnSync" type="button">Enregistrer et synchroniser</button>
-      <button class="small" id="btnRestore" type="button">Restaurer depuis le Sheet</button>
-    </div>
-    <div class="btns">
-      <button class="small" id="btnExport" type="button">Exporter (JSON)</button>
-      <button class="small" id="btnCsv" type="button">Exporter (CSV)</button>
-      <button class="small" id="btnImport" type="button">Importer…</button>
-      <input id="fileImport" type="file" accept=".json,application/json" hidden>
-    </div>
-    <div id="backupMsg" class="note"></div>
-    <div class="btns">
-      <button class="small" id="lockToggle" type="button">Désactiver le verrou</button>
-    </div>
-    <div class="note" id="lockState"></div>
-  </details>
-
-  <details class="card" id="histCard">
-    <summary>Historique des modifications</summary>
-    <div class="note">Rien n'est jamais effacé : chaque ajout, modification ou suppression est conservé et peut être rétabli.</div>
-    <div id="hist" style="margin-top:8px"></div>
-  </details>
+  <div data-view="sea" hidden>
+    <div class="sticky"><div class="chips" id="volFilters"></div></div>
+    <div id="volList"></div>
+  </div>
+  <div data-view="stats" hidden>
+    <h2 class="st">Budget volants sur un an</h2>
+    <div class="huge" id="stBudget"></div>
+    <p class="note" id="stNote" style="margin:6px 0 12px"></p>
+    <div class="line"><label for="sPrice">Prix d'un tube (€)</label><input id="sPrice" class="f prix" inputmode="decimal" autocomplete="off"></div>
+    <div id="stLines"></div>
+    <h2 class="st" style="margin-bottom:10px">Joueurs à chaque séance</h2>
+    <div id="stBars"></div>
+    <h2 class="st">Lundi ou vendredi</h2>
+    <div id="stDays"></div>
+  </div>
 </div>
-<!--/VOLANTS-->
 
 <div data-tab="compta" id="tabCompta" hidden>
   <div data-view="home">

@@ -70,4 +70,12 @@ var m = C.missingSessionDates([{ date: '2025-10-06' }], [], '2026-11-24');
 assert.ok(m.length <= 12 && m.every(function (d) { return d >= '2026-10-13'; }), 'jours manquants limités aux 6 dernières semaines');
 assert.strictEqual(C.saisonOf('2026-08-31'), '2025/2026');
 assert.strictEqual(C.saisonOf('2026-09-01'), '2026/2027');
+// jours à régler, créneaux et moyennes par jour (23/12/2026 = mercredi, 21/12 = lundi)
+var se = [{ date: '2026-12-11', players: 16 }, { date: '2026-12-14', players: 10 }, { date: '2026-12-16', players: 6 }];
+assert.deepStrictEqual(C.joursARegler(se, [{ date: '2026-12-18' }], '2026-12-23'), ['2026-12-21']);
+assert.deepStrictEqual(C.joursARegler(se, [], '2026-12-21'), ['2026-12-21', '2026-12-18'], 'aujourd\'hui proposé un jour de séance');
+assert.deepStrictEqual(C.joursARegler(se.concat([{ date: '2026-12-21', players: 9 }]), [], '2026-12-21'), ['2026-12-18']);
+assert.deepStrictEqual(C.derniersCreneaux('2026-12-23', 3), ['2026-12-21', '2026-12-18', '2026-12-14']);
+assert.strictEqual(C.prochainCreneau('2026-12-23'), '2026-12-25');
+assert.deepStrictEqual(C.moyenneParJour(se), { lundi: 10, vendredi: 16, autres: 6 });
 console.log('Tous les tests passent.');
