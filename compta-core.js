@@ -42,6 +42,14 @@
   /* Une recette par chèque n'est comptée qu'une fois encaissée. */
   function enAttente(o) { return o.sens === 'recette' && o.mode === 'chèque' && !o.pointe; }
 
+  /* Données enregistrées d'une fiche, sans les champs calculés. Tout nouveau champ s'ajoute ici, sinon il se perd à la modification. */
+  function opData(o) {
+    return { date: o.date, sens: o.sens, libelle: o.libelle, montant: o.montant, categorie: o.categorie, mode: o.mode, pointe: !!o.pointe };
+  }
+  function membreData(m) {
+    return { prenom: m.prenom, saison: m.saison, paye: !!m.paye, mode: m.mode || 'virement', montant: m.montant, date: m.date };
+  }
+
   /* État courant : dernière version de chaque fiche, supprimées exclues. */
   function computeState(events) {
     var latest = {};
@@ -214,6 +222,7 @@
     computeState: computeState, totals: totals, caisse: caisse, parCategorie: parCategorie, membresSaison: membresSaison,
     aReconduire: aReconduire, enAttente: enAttente, inSaison: inSaison,
     validateOp: validateOp, validateComptage: validateComptage, validateMembre: validateMembre,
+    validDate: validDate, opData: opData, membreData: membreData,
     mergeEvents: mergeEvents, recapCsv: recapCsv, addDays: addDays
   };
 })(typeof window !== 'undefined' ? window : module.exports);

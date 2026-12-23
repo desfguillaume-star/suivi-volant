@@ -32,16 +32,7 @@
   function newId() { return 'e-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
   function strip(e) { var o = {}; Object.keys(e).forEach(function (k) { if (k !== 'synced') o[k] = e[k]; }); return o; }
 
-  var toastTimer = null;
-  function toast(text, actionLabel, action) {
-    $('toastText').textContent = text;
-    var b = $('toastBtn');
-    if (actionLabel) { b.hidden = false; b.textContent = actionLabel; b.onclick = function () { $('toast').classList.remove('on'); action(); }; }
-    else { b.hidden = true; b.onclick = null; }
-    $('toast').classList.add('on');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { $('toast').classList.remove('on'); }, actionLabel ? 7000 : 2500);
-  }
+  var toast = window.UI.toast;
 
   /* ---------- Stockage local : IndexedDB + miroir localStorage (double sécurité) ---------- */
   function idbOpen() {
@@ -162,11 +153,7 @@
   function doRender() {
     var st = currentState();
     // Saison affichée (du 1er septembre au 31 août) : la saison en cours par défaut.
-    var cur = C.saisonOf(today()), set = {}; set[cur] = true;
-    st.sessions.concat(st.restocks).forEach(function (x) { set[C.saisonOf(x.date)] = true; });
-    var saisons = Object.keys(set).sort();
-    if (!volSeason || !set[volSeason]) volSeason = cur;
-    $('volSeason').innerHTML = saisons.map(function (x) { return '<option' + (x === volSeason ? ' selected' : '') + '>' + x + '</option>'; }).join('');
+    volSeason = window.UI.refreshSeasons();
     var sessions = st.sessions.filter(function (x) { return C.saisonOf(x.date) === volSeason; });
     var restocksSaison = st.restocks.filter(function (x) { return C.saisonOf(x.date) === volSeason; });
     var s = C.stats(sessions, st.settings, restocksSaison);
@@ -258,7 +245,9 @@
     }).join('') : '<div class="empty">Aucun historique.</div>';
   }
 
-  $('volSeason').addEventListener('change', function () { volSeason = this.value; render(); });
+  window.UI.register('volants', { root: 'tabVolants', view: 'home', render: render, seasons: function () {
+    var st = currentState(); return st.sessions.concat(st.restocks).map(function (x) { return C.saisonOf(x.date); });
+  } });
 
   /* ---------- Actions ---------- */
   function sessionEvent(sid, d, deleted) {

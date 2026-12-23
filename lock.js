@@ -34,6 +34,7 @@
     $('lockSetup').hidden = mode !== 'setup';
     $('lockUnlock').hidden = mode !== 'unlock';
     document.body.classList.toggle('locked', !!mode);
+    if (mode) window.dispatchEvent(new Event('app-locked'));
   }
   function unlockOk() {
     unlocked = true; show(null);

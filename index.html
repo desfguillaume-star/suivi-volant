@@ -2,29 +2,17 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#2f7d4f">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#1f6b41" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17482e" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>Volants – La Plume Beynatoise</title>
-<style>
-:root{
-  --bg:#f6f4ee; --card:#fff; --ink:#1f2a24; --mute:#667169; --line:#e4e0d4;
-  --accent:#2f7d4f; --accent-ink:#fff; --accent-soft:#e3f1e8; --warn:#b4531a; --warn-soft:#fbeadd; --bar:#7fb996; --ok:#2f7d4f;
-}
-@media (prefers-color-scheme: dark){
-  :root{ --bg:#141916; --card:#1d2420; --ink:#e8eee9; --mute:#93a097; --line:#2c352f;
-    --accent:#58b57d; --accent-ink:#0f1a13; --accent-soft:#1f3a2a; --warn:#e8935a; --warn-soft:#3a2819; --bar:#3f8a5d; --ok:#58b57d; }
-}
-*{box-sizing:border-box}
-html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;
-  padding-bottom:env(safe-area-inset-bottom)}
-.wrap{max-width:720px;margin:0 auto;padding:14px 14px 70px}
-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
-h1{font-size:20px;margin:0;letter-spacing:-.01em}
-.sub{color:var(--mute);font-size:12px}
+<link rel="stylesheet" href="style.css">
+<title>La Plume Beynatoise</title>
+<!--LEGACY--><style>
+#tabVolants{--card:var(--bg);--accent-soft:var(--soft);--accent-ink:#fff;--bar:var(--light);--ok:var(--accent)}
+#tabVolants{
 h2{font-size:13px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);font-weight:600}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
 .badge{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:5px 11px;font-size:12px;background:var(--accent-soft);color:var(--ok);white-space:nowrap;border:0;min-height:32px}
@@ -70,84 +58,55 @@ input.huge{-moz-appearance:textfield;appearance:textfield;font-size:28px;text-al
 .note{font-size:13px;color:var(--mute);margin-top:10px}
 .empty{color:var(--mute);padding:8px 0}
 details.card summary{cursor:pointer;font-weight:600;list-style:none;min-height:30px;display:flex;align-items:center;justify-content:space-between}
-details.card summary::-webkit-details-summary{display:none}
 .count{font-weight:400;color:var(--mute);font-size:13px;margin-left:4px}
 details.card summary::after{content:"▾";color:var(--mute)}
 details[open].card summary::after{content:"▴"}
 .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .hist{font-size:13px;padding:7px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;align-items:center}
 .hist:first-child{border-top:0}
-.toast{position:fixed;left:12px;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));max-width:420px;margin:0 auto;background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:12px;font-size:14px;display:none;align-items:center;justify-content:space-between;gap:10px;z-index:10}
-.toast.on{display:flex}
-.toast button{background:transparent;color:var(--bg);border:1px solid var(--bg);min-height:34px;padding:2px 12px;font-weight:600}
-#fatal{background:var(--warn-soft);color:var(--warn);border-radius:12px;padding:12px;margin-bottom:12px;font-size:14px}
-#fatal[hidden]{display:none}
-.lock{position:fixed;inset:0;background:var(--bg);z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px}
-.lock[hidden]{display:none}
-.lock-box{width:100%;max-width:380px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
-.lock-box h1{margin-bottom:8px}
-.lock-box label{margin-top:10px}
-.lock-box .primary,.lock-box button{width:100%;margin-top:12px}
-body.locked .wrap,body.locked .tabs{visibility:hidden}
-select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:46px;width:100%}
-.tabs{display:flex;gap:6px;max-width:720px;margin:0 auto;padding:10px 14px 0}
-.tab{flex:1;min-height:44px;background:var(--card)}
-.tab.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
-.cpt-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
-.cpt-head select{width:auto;min-height:40px}
-.tabbar2{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
-.seg{flex:1 1 30%;min-height:40px;font-size:13px;padding:6px 8px;background:var(--bg)}
-.seg.on,.seg2b.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
-.seg2{display:flex;gap:6px;margin-bottom:10px}
-.seg2b{flex:1;min-height:40px}
-.amt{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
-.amt.recette{color:var(--ok)}
-.amt.depense{color:var(--warn)}
 .tag.warn{background:var(--warn-soft);color:var(--warn)}
-.item.cpt .acts select{width:auto;min-height:36px;padding:4px 8px;font-size:13px}
-.item.cpt .acts button{min-height:36px}
-.item.cpt .acts{justify-content:flex-start}
-.cpt-cell{display:flex;flex-direction:column}
-.mb{padding:12px 0;border-top:1px solid var(--line)}
-.mb-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
-.mb-top .n{font-size:17px;font-weight:600;white-space:nowrap}
-.mb-top .r{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.mb .acts{margin-top:8px;gap:8px}
-.mb .acts button{flex:1;min-height:40px;padding:6px 8px;font-size:14px;white-space:nowrap}
-
-</style>
+}
+</style><!--/LEGACY-->
 </head>
 <body>
 <div id="lock" class="lock" hidden>
   <div class="lock-box">
     <div id="lockSetup" hidden>
-      <h1>🔐 Protection de l'appli</h1>
-      <div class="sub">L'appli se verrouille avec votre empreinte ou le code de votre téléphone. Aucun mot de passe à retenir.</div>
-      <button class="primary" id="lockSetBtn" type="button">Activer le verrou</button>
-      <button id="lockSkipBtn" type="button">Continuer sans verrou</button>
+      <h1>Protection de l'appli</h1>
+      <p class="note">L'appli se verrouille avec votre empreinte ou le code de votre téléphone. Aucun mot de passe à retenir.</p>
+      <button class="save" id="lockSetBtn" type="button">Activer le verrou</button>
+      <button class="link" id="lockSkipBtn" type="button">Continuer sans verrou</button>
       <div id="lockSetMsg" class="msg" hidden></div>
     </div>
     <div id="lockUnlock" hidden>
-      <h1>🔒 Verrouillé</h1>
-      <button class="primary big" id="lockBioBtn" type="button">Déverrouiller</button>
+      <h1>Verrouillé</h1>
+      <button class="save" id="lockBioBtn" type="button">Déverrouiller</button>
       <div id="lockMsg" class="msg" hidden></div>
     </div>
   </div>
 </div>
-<nav class="tabs" id="tabs" aria-label="Espaces">
-  <button class="tab on" data-t="volants" type="button">🏸 Volants</button>
-  <button class="tab" data-t="compta" type="button">💶 Compta</button>
-</nav>
-<div class="wrap" id="tabVolants">
-  <header>
-    <div>
-      <h1>🏸 Volants</h1>
-      <div class="sub">La Plume Beynatoise</div>
-    </div>
-    <button id="syncBadge" class="badge" type="button">…</button>
-  </header>
 
-  <div id="fatal" hidden></div>
+<div class="app">
+<header class="hero">
+  <svg class="court" data-tab="volants" aria-hidden="true" viewBox="0 0 390 400" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="3"><path vector-effect="non-scaling-stroke" d="M24 -10V410M366 -10V410M-10 96H400M-10 250H400M195 -10V96M195 250V410"/></svg>
+  <svg class="court" data-tab="compta" hidden aria-hidden="true" viewBox="0 0 390 400" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width="3"><path vector-effect="non-scaling-stroke" d="M210 -10V410M236 -10V410M210 96H400M318 96V410M210 214H400"/></svg>
+  <div class="hero-top">
+    <div class="tabs" role="group" aria-label="Espaces">
+      <button class="tab" data-t="volants" type="button" aria-pressed="true">Volants</button>
+      <button class="tab" data-t="compta" type="button" aria-pressed="false">Compta</button>
+    </div>
+    <select id="season" class="season" aria-label="Saison affichée"></select>
+  </div>
+  <div data-tab="volants" id="heroVolants"><h1>Volants</h1></div>
+  <div data-tab="compta" id="heroCompta" hidden></div>
+</header>
+
+<main class="scroll" id="scroll">
+<div id="fatal" hidden></div>
+<!--VOLANTS-->
+<div data-tab="volants" id="tabVolants">
+  <div style="text-align:right;margin:14px 0"><button id="syncBadge" class="badge" type="button">…</button></div>
+
 
   <div class="actions" id="actions">
     <button class="primary big" id="btnNewSession" type="button">＋ Nouvelle séance</button>
@@ -164,7 +123,6 @@ select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(-
   <section class="card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
       <h2 style="margin:0">Bilan de la saison</h2>
-      <select id="volSeason" aria-label="Saison" style="width:auto;min-height:36px;padding:4px 8px"></select>
     </div>
     <div class="kpis" id="kpis"></div>
   </section>
@@ -262,26 +220,60 @@ select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(-
     <div id="hist" style="margin-top:8px"></div>
   </details>
 </div>
-<div class="wrap" id="tabCompta" hidden></div>
-<div class="toast" id="toast"><span id="toastText"></span><button id="toastBtn" type="button" hidden>Annuler</button></div>
+<!--/VOLANTS-->
 
+<div data-tab="compta" id="tabCompta" hidden>
+  <div data-view="home">
+    <div class="two">
+      <button type="button" class="flow in" id="cptRec"><span class="l">Recettes</span><b></b><i></i></button>
+      <button type="button" class="flow out" id="cptDep"><span class="l">Dépenses</span><b></b><i></i></button>
+    </div>
+    <div id="cptAlerts"></div>
+    <button type="button" class="line last" id="cptCaisse"><span>Caisse</span><b></b></button>
+    <div class="sec"><h2>Dernières opérations</h2><button type="button" class="link" id="cptAll">Tout voir</button></div>
+    <div id="cptLast"></div>
+    <details class="acc" id="cptMbAcc" style="margin-top:10px">
+      <summary><span>Membres</span><span class="r"><span id="cptMbN"></span></span></summary>
+      <div>
+        <div id="cptMembres"></div>
+        <div class="btns"><button class="pill" id="cptAddMb" type="button">+ Ajouter un membre</button><button class="pill" id="cptReconduire" type="button" hidden></button></div>
+        <p class="note" style="margin:12px 0 0">Une cotisation payée est comptée automatiquement en recette « Adhésions » : ne la saisissez pas une seconde fois.</p>
+      </div>
+    </details>
+    <details class="acc" id="cptSaveAcc">
+      <summary><span>Sauvegarde et export</span><span class="r" id="cptSyncR"><span id="cptSync"></span></span></summary>
+      <div>
+        <p class="note">La compta utilise la même connexion au Google Sheet que les volants (Volants, « Sauvegarde et sécurité »).</p>
+        <div class="btns">
+          <button class="pill" id="cptSyncBtn" type="button">Synchroniser</button>
+          <button class="pill quiet" id="cptCsv" type="button">Récap pour l'AG (CSV)</button>
+          <button class="pill quiet" id="cptExport" type="button">Exporter (JSON)</button>
+          <button class="pill quiet" id="cptImport" type="button">Importer…</button>
+        </div>
+        <input id="cptFile" type="file" accept=".json,application/json" hidden>
+        <p id="cptImportMsg" class="note" role="status" style="margin:10px 0 0"></p>
+      </div>
+    </details>
+  </div>
+  <div data-view="ops" hidden>
+    <div id="cptOps"></div>
+  </div>
+  <div data-view="stats" hidden>
+    <div id="cptStats"></div>
+  </div>
+</div>
+</main>
+<nav class="nav" id="nav"></nav>
+</div>
+
+<dialog class="sheet" id="sheet" aria-labelledby="shTitle"></dialog>
+<div class="toast" id="toast" role="status"><span id="toastText"></span><button id="toastBtn" type="button" hidden>Annuler</button></div>
+
+<script src="ui.js"></script>
 <script src="core.js"></script>
 <script src="lock.js"></script>
 <script src="app.js"></script>
 <script src="compta-core.js"></script>
 <script src="compta.js"></script>
-<script>
-(function () {
-  var tabs = document.querySelectorAll('#tabs .tab');
-  function show(t) {
-    document.getElementById('tabVolants').hidden = t !== 'volants';
-    document.getElementById('tabCompta').hidden = t !== 'compta';
-    tabs.forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-t') === t); });
-    if (window.Compta) { if (t === 'compta') window.Compta.open(); else window.Compta.close(); }
-    window.scrollTo(0, 0);
-  }
-  tabs.forEach(function (b) { b.addEventListener('click', function () { show(b.getAttribute('data-t')); }); });
-})();
-</script>
 </body>
 </html>
