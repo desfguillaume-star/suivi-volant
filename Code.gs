@@ -248,7 +248,7 @@ function donneesDepuis_(events) {
     var montant = Number(m.montant) || 0;
     if (m.paye && montant > 0) {
       by.op.push({
-        date: m.date, saison: normaliserSaison_(m.saison || saisonDe_(m.date)), sens: 'recette',
+        date: m.date || normaliserSaison_(m.saison).slice(0, 4) + '-09-01', saison: normaliserSaison_(m.saison || saisonDe_(m.date)), sens: 'recette',
         categorie: 'Adhésions', libelle: 'Cotisation ' + (m.prenom || ''), montant: montant, mode: m.mode || 'virement', pointe: true, verifie: !!m.verifie
       });
     }
@@ -405,15 +405,16 @@ function titreBloc_(sh, r, texte) {
 
 /* ---------- Feuilles par saison ---------- */
 function rebuildComptaSaison_(ss, saison, by) {
-  var solde = 0;
-  var lignes = by.op.filter(function (o) { return saisonOp_(o) === saison; })
-    .concat(by.transfert.filter(function (t) { return saisonDe_(t.date) === saison; }).map(function (t) { return { transfert: true, date: t.date, montant: t.montant, verifie: t.verifie }; }))
-    .sort(byDate_);
-  // Solde en banque après chaque ligne : on part du solde de la veille de la première, puis on suit l'ordre de la feuille.
-  var banque = by.depart && lignes.length ? soldeBanque_(by, veille_(lignes[0].date)) : '';
-  var rows = lignes.map(function (o) {
-    var m = Number(o.montant) || 0;
-    if (banque !== '' && o.date > by.depart.date) banque = Math.round((banque + (o.transfert ? m : mouvementBanque_(o))) * 100) / 100;
+  var solde = 0, banque = by.depart ? Number(by.depart.montant) : '';
+  // Le compte en banque ne connaît pas les saisons : on suit toutes les opérations dans l'ordre des dates,
+  // puis on n'écrit que celles de la saison (une cotisation peut être payée avant la rentrée).
+  var lignes = by.op.concat(by.transfert.map(function (t) { return { transfert: true, date: t.date, montant: t.montant, verifie: t.verifie }; })).sort(byDate_);
+  lignes = lignes.map(function (o) {
+    if (banque !== '' && o.date > by.depart.date) banque = Math.round((banque + (o.transfert ? Number(o.montant) || 0 : mouvementBanque_(o))) * 100) / 100;
+    return { o: o, banque: banque };
+  }).filter(function (l) { return saisonOp_(l.o) === saison; });
+  var rows = lignes.map(function (l) {
+    var o = l.o, banque = l.banque, m = Number(o.montant) || 0;
     if (o.transfert) return [dt_(o.date), 'Transfert', 'Dépôt d\'espèces en banque (' + m.toFixed(2).replace('.', ',') + ' €)', 'espèces', '', '', '', solde, banque, o.verifie ? 'oui' : 'non'];
     var rec = estRecette_(o.sens), att = enAttente_(o);
     if (!att) solde = Math.round((solde + (rec ? m : -m)) * 100) / 100;
@@ -423,10 +424,6 @@ function rebuildComptaSaison_(ss, saison, by) {
   ecrireVue_(ss, nomOnglet_('Compta', saison),
     ['Date', 'Catégorie', 'Description', 'Mode de paiement', 'Recette (€)', 'Dépense (€)', 'Chèque en attente (€)', 'Solde de la saison (€)', 'Solde en banque (€)', 'Vu sur le relevé'],
     rows, { 1: DATE_FR, 5: EUR, 6: EUR, 7: EUR, 8: EUR, 9: EUR });
-}
-
-function veille_(iso) {
-  return new Date(Date.parse(iso + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
 }
 
 function rebuildMembresSaison_(ss, saison, by) {

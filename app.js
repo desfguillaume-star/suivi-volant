@@ -102,7 +102,11 @@
       .then(pull)
       .then(function () { cfg.lastSyncOk = Date.now(); cfgSave(); return { ok: true }; })
       .catch(function (err) { return { ok: false, reason: String((err && err.message) || err) }; })
-      .then(function (res) { syncing = false; render(); return res; });
+      .then(function (res) {
+        syncing = false; render();
+        if (res.ok && pendingEvents().length) scheduleSync(1500);   // saisie faite pendant l'envoi
+        return res;
+      });
   }
 
   /* Le Sheet est la référence : on récupère tout ce que le téléphone n'a pas. Retourne le nombre d'éléments ajoutés. */

@@ -78,4 +78,17 @@ assert.ok(g.lire('Bilan').some(function (l) { return l[0] === '2025/2026' && l[5
 g.post([{ id: '9', ts: '2026-10-09T10:00:00Z', kind: 'op', key: 'b', data: { date: '2026-09-01', sens: 'depense', libelle: 'Salle', montant: 100, categorie: 'Location de salle', mode: 'virement', pointe: true } }]);
 assert.strictEqual(g.lire('Compta 2026-2027').length, 5); assert.ok(g.feuilles().indexOf('Compta 2025-2026') < 0 || g.lire('Compta 2025-2026').length === 1);
 assert.strictEqual(g.get().compta.length, 8);
+// cotisation payée avant la rentrée, et cotisation sans date : solde en banque juste, feuilles reconstruites
+g = fauxGoogle();
+function dep(date, montant) { return { date: date, sens: 'depense', libelle: 'Achat', montant: montant, categorie: 'Volants', mode: 'virement', pointe: true }; }
+r = g.post([
+  { id: '1', ts: '2026-10-01T10:00:00Z', kind: 'depart', key: 'banque', data: { date: '2025-08-31', montant: 1000 } },
+  { id: '2', ts: '2026-10-01T10:00:00Z', kind: 'membre', key: 'm1', data: { prenom: 'Zoé', saison: '2026/2027', paye: true, montant: 50, mode: 'virement', date: '2026-08-20' } },
+  { id: '3', ts: '2026-10-01T10:00:00Z', kind: 'op', key: 'a', data: dep('2026-08-28', 100) },
+  { id: '4', ts: '2026-10-01T10:00:00Z', kind: 'membre', key: 'm2', data: { prenom: 'Léo', saison: '2026/2027', paye: true, montant: 50, mode: 'virement', date: '' } },
+  { id: '5', ts: '2026-10-01T10:00:00Z', kind: 'op', key: 'b', data: dep('2026-09-10', 10) }
+]);
+assert.ok(r.ok, 'reconstruction');
+assert.deepStrictEqual(g.lire('Compta 2026-2027').slice(1).map(function (l) { return l[8]; }), [1050, 1000, 990]);
+assert.deepStrictEqual(g.lire('Compta 2025-2026').slice(1).map(function (l) { return l[8]; }), [950]);
 console.log('Sheet : tous les tests passent.');

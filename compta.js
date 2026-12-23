@@ -84,7 +84,11 @@
       .then(pull)
       .then(function () { return { ok: true }; })
       .catch(function (err) { return { ok: false, reason: String((err && err.message) || err) }; })
-      .then(function (res) { syncing = false; renderSync(); return res; });
+      .then(function (res) {
+        syncing = false; renderSync();
+        if (res.ok && events.some(function (e) { return !e.synced && !retenu(e); })) scheduleSync(1500);   // saisie faite pendant l'envoi
+        return res;
+      });
   }
   /* Le Sheet est la référence : on récupère tout ce que le téléphone n'a pas. */
   function pull() {
