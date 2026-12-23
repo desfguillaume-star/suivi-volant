@@ -28,7 +28,7 @@
     var m = mod(); if (!m) return;
     m.view = view || m.view;
     document.querySelectorAll('.tab').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-t') === tab)); });
-    document.querySelectorAll('[data-tab]').forEach(function (e) { e.hidden = e.getAttribute('data-tab') !== tab; });
+    document.querySelectorAll('[data-tab]').forEach(function (e) { e.toggleAttribute('hidden', e.getAttribute('data-tab') !== tab); });   // « hidden » n'existe pas comme propriété sur un SVG
     $(m.root).querySelectorAll('[data-view]').forEach(function (e) { e.hidden = e.getAttribute('data-view') !== m.view; });
     renderNav(); $('scroll').scrollTop = 0; $('toast').classList.remove('on');
     m.render();
