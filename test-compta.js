@@ -94,6 +94,22 @@ assert.deepStrictEqual(Object.keys(K.doublons([o1, o3])), ['1', '3']);
 assert.deepStrictEqual(K.doublons([o1, Object.assign({}, o3, { date: '2026-10-09' })]), {}, 'plus de 3 jours');
 assert.deepStrictEqual(K.doublons([Object.assign({ verifie: true }, o1), Object.assign({ verifie: true }, o3)]), {}, 'vus tous les deux sur le relevé');
 
+// stats : les mois, les catégories et la comparaison retombent sur les totaux du Bilan du Sheet, pour chaque saison
+function plus(l, c) { return Math.round(l.reduce(function (t, x) { return t + x[c]; }, 0) * 100) / 100; }
+['2025/2026', '2026/2027'].forEach(function (s) {
+  var bs = bilan.filter(function (x) { return x.saison === s; })[0], pm = K.parMois(sb, s, '2026-12-23'), cs = K.parCategorie(sb, s);
+  assert.strictEqual(plus(pm, 'recettes'), Math.round(bs.recettes * 100) / 100, 'mois, recettes ' + s); assert.strictEqual(plus(pm, 'depenses'), Math.round(bs.depenses * 100) / 100, 'mois, dépenses ' + s);
+  ['recettes', 'depenses'].forEach(function (c) { assert.strictEqual(plus(Object.keys(cs[c]).map(function (k) { return { v: cs[c][k] }; }), 'v'), Math.round(bs[c] * 100) / 100, 'catégories ' + c + ' ' + s); });
+});
+var pm = K.parMois(sb, '2026/2027', '2026-12-23');
+assert.deepStrictEqual(pm.map(function (x) { return x.mois; }), ['2026-09', '2026-10', '2026-11', '2026-12']);
+assert.strictEqual(pm[3].banque, 934.2); assert.strictEqual(K.parMois(sb, '2025/2026', '2026-12-23').length, 12);
+var tot = K.computeState([ev('membre', 'tot', { prenom: 'Zoé', saison: '2026/2027', paye: true, montant: 50, mode: 'virement', date: '2026-08-28' })]);
+assert.deepStrictEqual(K.parMois(tot, '2026/2027', '2026-09-15').map(function (x) { return [x.mois, x.recettes]; }), [['2026-08', 50], ['2026-09', 0]], 'cotisation payée avant la saison');
+var av = K.memeDateAvant(sb, '2026/2027', '2026-12-23');
+assert.strictEqual(av.date, '2025-12-23'); assert.strictEqual(av.aDate.depenses, 0); assert.strictEqual(av.entiere.depenses, 100);
+assert.strictEqual(K.memeDateAvant(sb, '2025/2026', '2026-08-31'), null);
+
 // filtres, recherche et historique des corrections
 var ops27 = st.ops.filter(function (o) { return K.inSaison(o, '2026/2027'); });
 function ids(f) { return K.filtrer(ops27, f).map(function (o) { return o.id; }).sort().join(); }

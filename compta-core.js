@@ -209,6 +209,30 @@
     }).reverse();
   }
 
+  function finDeMois(k) { return new Date(Date.UTC(Number(k.slice(0, 4)), Number(k.slice(5, 7)), 0)).toISOString().slice(0, 10); }
+  /* Mois par mois : [{ mois: '2026-10', recettes, depenses, banque }], du début de la saison à la date donnée.
+     Une cotisation payée hors de sa saison garde son vrai mois : la somme des mois est toujours égale au total de la saison. */
+  function parMois(state, label, atIso) {
+    var b = saisonBounds(label), par = {}, fin = atIso < b.fin ? atIso : b.fin;
+    function mois(k) { return par[k] = par[k] || { mois: k, recettes: 0, depenses: 0 }; }
+    for (var d = b.debut; d <= fin; d = addDays(finDeMois(d.slice(0, 7)), 1)) mois(d.slice(0, 7));
+    state.ops.forEach(function (o) {
+      if (!inSaison(o, label) || enAttente(o)) return;
+      var m = mois(o.date.slice(0, 7)), c = o.sens === 'recette' ? 'recettes' : 'depenses';
+      m[c] = round2(m[c] + o.montant);
+    });
+    return Object.keys(par).sort().map(function (k) {
+      var f = finDeMois(k); par[k].banque = banque(state, f < atIso ? f : atIso); return par[k];
+    });
+  }
+  /* Saison précédente arrêtée au même jour, pour comparer ce qui est comparable. null si elle est vide. */
+  function memeDateAvant(state, label, atIso) {
+    var y = Number(label.slice(0, 4)), prec = (y - 1) + '/' + y, at = (Number(atIso.slice(0, 4)) - 1) + atIso.slice(4);
+    var ops = state.ops.filter(function (o) { return inSaison(o, prec); });
+    if (!ops.length) return null;
+    return { saison: prec, date: at, aDate: totals({ ops: ops.filter(function (o) { return o.date <= at; }) }, prec), entiere: totals(state, prec) };
+  }
+
   /* Suivi des membres : nombre de cotisations payées et montant total pour une saison. */
   function membresSaison(state, label) {
     var payes = state.membres.filter(function (m) { return m.saison === label && m.paye; });
@@ -321,6 +345,7 @@
     validateOp: validateOp, validateComptage: validateComptage, validateMembre: validateMembre,
     validDate: validDate, opData: opData, membreData: membreData,
     banque: banque, aVerifier: aVerifier, doublons: doublons, comparerReleve: comparerReleve, validateSolde: validateSolde, validateTransfert: validateTransfert,
+    parMois: parMois, memeDateAvant: memeDateAvant,
     filtrer: filtrer, somme: somme, corrections: corrections,
     mergeEvents: mergeEvents, recapCsv: recapCsv, addDays: addDays
   };

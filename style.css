@@ -189,3 +189,15 @@ h2.st{margin:24px 0 6px}
 .histo{margin-top:6px;font-size:14px;color:var(--mute)} .histo summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer;list-style:none;text-decoration:underline;text-underline-offset:3px}
 .histo summary::-webkit-details-marker{display:none} .histo p{padding:6px 0;border-top:1px solid var(--line)}
 .note.warn{color:var(--warn)} .del.quiet{color:var(--mute)}
+
+/* Stats de la compta */
+.courbe{display:block;width:100%;height:auto;margin-top:6px}
+.courbe .axe{stroke:var(--line)} .courbe .aire{fill:var(--soft)} .courbe .trait{fill:none;stroke:var(--accent);stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+.courbe circle{fill:var(--accent)} .courbe text{font-size:13px;text-anchor:middle;fill:var(--mute)} .courbe text.v{font-weight:600;fill:var(--ink)}
+.mois{width:100%;min-height:48px;border:0;background:transparent;padding:4px 0;display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:center;text-align:left;font-size:15px}
+.mois .b{display:flex;align-items:center;gap:8px;font-size:14px;white-space:nowrap} .mois .b+.b{margin-top:4px}
+.mois i{height:12px;border-radius:3px;background:var(--accent)} .mois i.out,.leg i.out{background:var(--out)}
+.leg{display:flex;gap:18px;padding-top:6px;font-size:14px;color:var(--mute)} .leg span{display:flex;align-items:center;gap:6px} .leg i{width:12px;height:12px;border-radius:3px;background:var(--accent)}
+.cmp{width:100%;border-collapse:collapse;font-size:15px;text-align:right} .cmp td,.cmp th{padding:5px 0;font-weight:400;white-space:nowrap} .cmp thead th{font-size:14px;color:var(--mute);vertical-align:bottom;line-height:1.25;padding-left:8px}
+.cmp tbody th{text-align:left} .cmp tbody td:last-child{font-weight:600}
+@media (max-width:380px){.cmp,.cmp thead th{font-size:13px}}

@@ -210,15 +210,55 @@
     $('cptReleve').hidden = !F.averif;
   }
 
+  function moisCourt(k) { var m = nomMois(k).split(' ')[0]; return m.length > 4 ? { Septembre: 'Sept.', Janvier: 'Janv.', 'Février': 'Févr.', Juillet: 'Juil.' }[m] || m.slice(0, 3) + '.' : m; }
+  function rond(n) { return (n < 0 ? '−' : '') + Math.abs(Math.round(n)).toLocaleString('fr-FR') + ' €'; }
+
+  /* Courbe du solde en fin de mois. Au-delà de 6 points, seuls le premier, le dernier, le plus haut et le plus bas portent leur montant. */
+  function courbe(pts) {
+    var v = pts.map(function (p) { return p.v; }), hi = Math.max.apply(null, v.concat([1])), lo = Math.min.apply(null, v.concat([0])), n = pts.length, peu = n <= 6;
+    function y(x) { return Math.round(122 - (x - lo) / (hi - lo) * 92); }
+    pts.forEach(function (p, i) { p.x = n > 1 ? Math.round(28 + i * 294 / (n - 1)) : 175; p.y = y(p.v); });
+    var der = n - 1, montres = [0, der, v.indexOf(hi), v.indexOf(Math.min.apply(null, v))].filter(function (i, k, l) {
+      return i >= 0 && l.indexOf(i) === k && (i === 0 || i === der || (i > 1 && i < der - 1));
+    }).filter(function (i, k, l) { return k < 3 || Math.abs(i - l[2]) > 1; });
+    var ligne = 'M' + pts.map(function (p) { return p.x + ' ' + p.y; }).join('L');
+    return '<svg class="courbe" role="img" aria-label="Solde en banque en fin de mois : ' + esc(pts.map(function (p) { return p.nom + ' ' + rond(p.v); }).join(', ')) + '" viewBox="0 0 350 150">' +
+      '<path class="axe" d="M0 ' + y(0) + 'H350"/><path class="aire" d="' + ligne + 'L' + pts[der].x + ' ' + y(0) + 'L' + pts[0].x + ' ' + y(0) + 'Z"/><path class="trait" d="' + ligne + '"/>' +
+      pts.map(function (p, i) {
+        return '<circle cx="' + p.x + '" cy="' + p.y + '" r="' + (peu ? 4.5 : 3) + '"/>' + (peu || montres.indexOf(i) >= 0 ? '<text class="v" x="' + p.x + '" y="' + (!peu && i && i < der && p.v < pts[i - 1].v && p.y < 108 ? p.y + 19 : p.y - 11) + '">' + rond(p.v) + '</text>' : '') +
+          '<text x="' + p.x + '" y="142">' + (peu ? moisCourt(p.k) : p.nom.charAt(0)) + '</text>';
+      }).join('') + '</svg>';
+  }
+
   function renderStats(st, s) {
+    var at = arret(s), mois = K.parMois(st, s, at), html = '<h2 class="st">Solde en banque, fin de mois</h2>';
+    if (!st.depart) html += '<button type="button" class="link" id="stDepart">Indiquer le solde en banque de départ</button>';
+    else {
+      var debut = K.addDays(K.saisonBounds(s).debut, -1), k0 = debut.slice(0, 7), b0 = K.banque(st, debut);
+      html += courbe([{ k: k0, v: b0 }].concat(mois.filter(function (m) { return m.mois > k0; }).map(function (m) { return { k: m.mois, v: m.banque }; })).map(function (p) { p.nom = nomMois(p.k); return p; }));
+    }
+    var max = Math.max.apply(null, mois.map(function (m) { return Math.max(m.recettes, m.depenses); }).concat([1]));
+    function barre(v, cls) { return '<span class="b"><i class="' + cls + '" style="width:' + v / max * 68 + '%"></i>' + eur(v) + '</span>'; }
+    html += '<h2 class="st" style="margin-bottom:10px">Mois par mois</h2>' + mois.map(function (m) {
+      return '<button type="button" class="mois" data-mois="' + nomMois(m.mois).toLowerCase() + '" aria-label="' + nomMois(m.mois) + ' : recettes ' + eur(m.recettes) + ', dépenses ' + eur(m.depenses) + '"><span>' + moisCourt(m.mois) + '</span><span>' + barre(m.recettes, '') + barre(m.depenses, 'out') + '</span></button>';
+    }).join('') + '<div class="leg"><span><i></i>Recettes</span><span><i class="out"></i>Dépenses</span></div>';
+
     var cats = K.parCategorie(st, s);
-    function bloc(titre, obj, cls) {
+    function bloc(titre, obj, cls, sens) {
       var cles = Object.keys(obj).sort(function (a, b) { return obj[b] - obj[a]; }), tot = cles.reduce(function (t, c) { return t + obj[c]; }, 0) || 1;
       return '<h2 class="st">' + titre + '</h2>' + (cles.map(function (c) {
-        return '<div class="cat ' + cls + '"><span><span>' + esc(c) + '</span><b>' + eur(obj[c]) + '</b></span><i><i style="width:' + Math.max(1, obj[c] / tot * 100) + '%"></i></i></div>';
+        return '<button type="button" class="cat ' + cls + '" data-cat="' + esc(c) + '" data-sens="' + sens + '"><span><span>' + esc(c) + '</span><b>' + eur(obj[c]) + '</b></span><i><i style="width:' + Math.max(1, obj[c] / tot * 100) + '%"></i></i></button>';
       }).join('') || '<p class="note">Rien cette saison.</p>');
     }
-    $('cptStats').innerHTML = bloc('Où va l\'argent', cats.depenses, 'out') + bloc('D\'où vient l\'argent', cats.recettes, 'in');
+    html += bloc('Où va l\'argent', cats.depenses, 'out', 'depense') + bloc('D\'où vient l\'argent', cats.recettes, 'in', 'recette');
+
+    var t = K.totals(st, s), av = K.memeDateAvant(st, s, at), partiel = at < K.saisonBounds(s).fin;
+    var cols = (!av ? [] : partiel ? [[av.saison, 'entière', av.entiere], [av.saison, 'au ' + jour(av.date), av.aDate]] : [[av.saison, '', av.entiere]]).concat([[s, partiel ? 'au ' + jour(at) : '', t]]);
+    html += '<h2 class="st">' + (av ? 'D\'une saison à l\'autre' : 'Totaux de la saison') + '</h2><table class="cmp"><thead><tr><td></td>' + cols.map(function (c) { return '<th scope="col">' + c[0] + (c[1] ? '<br>' + c[1] : '') + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      [['Recettes', 'recettes', eur], ['Dépenses', 'depenses', eur], ['Résultat', 'resultat', signe]].map(function (l) {
+        return '<tr><th scope="row">' + l[0] + '</th>' + cols.map(function (c) { return '<td>' + l[2](c[2][l[1]]) + '</td>'; }).join('') + '</tr>';
+      }).join('') + '</tbody></table>';
+    $('cptStats').innerHTML = html;
   }
 
   /* ---------- fiches ---------- */
@@ -426,6 +466,9 @@
       else if (b.getAttribute('data-alert') === 'releve') releveSheet(state().releves.pop().date);
       else if (b.hasAttribute('data-alert')) go('ops', { q: b.getAttribute('data-alert') === 'doublon' ? 'doublon' : 'en attente' });
       else if (b.id === 'cptReleve') releveSheet();
+      else if (b.id === 'stDepart') departSheet();
+      else if (b.hasAttribute('data-mois')) go('ops', { q: b.getAttribute('data-mois') });
+      else if (b.hasAttribute('data-cat')) go('ops', { sens: b.getAttribute('data-sens'), categorie: b.getAttribute('data-cat') });
       else if (b.hasAttribute('data-f')) { var f = b.getAttribute('data-f'); F.averif = f === 'verif'; F.sens = F.averif ? '' : f; if (F.categorie && !K.filtrer(state().ops, { sens: F.sens, categorie: F.categorie }).length) F.categorie = ''; refiltrer(); }
       else if (b.id === 'cptMore') { var box = $('cptMoreBox'); box.hidden = !box.hidden; if (box.hidden) F.mode = F.categorie = ''; refiltrer(); }
       else if (b.id === 'cptPaid') { showPaid = !showPaid; render(); }
