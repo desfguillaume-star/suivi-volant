@@ -20,7 +20,7 @@
   var events = [];          // journal complet (ajout seul)
   var db = null;            // IndexedDB (peut rester null : le miroir localStorage prend le relais)
   var cfg = { url: '', token: '', lastSyncOk: null };
-  var filtre = 'all', syncing = false, syncTimer = null, persisted = null;
+  var tubesSeuls = false, reglerOuvert = false, syncing = false, syncTimer = null, persisted = null;
 
   /* ---------- Utilitaires ---------- */
   function fmtDate(iso) { var p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : iso; }
@@ -152,6 +152,7 @@
     else if (pend > 0) { txt = pend + ' à envoyer'; warn = stale; }
     else txt = 'Sauvegardé';
     $('syncBadge').textContent = txt; $('syncR').classList.toggle('warn', warn);
+    $('btnReg').classList.toggle('warn', warn);
     $('syncAlert').hidden = !warn;
     $('syncAlert').textContent = configured ? 'Sauvegarde en retard : ' + txt : 'Sauvegarde dans le Google Sheet à configurer';
   }
@@ -161,71 +162,64 @@
   }
 
   function doRender() {
+    renderBadge(); if ($('reglages').open) renderReglages();
     if (UI.tab !== 'volants') return;
     var saison = UI.refreshSeasons(), enCours = saison === C.saisonOf(today()), st = currentState(), view = mod.view;
     var sessions = deSaison(st.sessions, saison).sort(recent), restocks = deSaison(st.restocks, saison).sort(recent);
     var s = C.stats(sessions, st.settings, restocks), regler = enCours ? aRegler(st) : [];
-    renderHero(view, s, regler, enCours);
-    if (view === 'home') renderHome(s, sessions);
-    else if (view === 'sea') renderSeances(st, saison, sessions, restocks, regler, s);
+    if (view === 'home') { renderHero(s, regler, enCours); renderSeances(st, saison, sessions, restocks, regler, s); }
     else renderStats(st, s, sessions);
-    renderBadge();
+  }
+  function renderReglages() { renderBackupInfo(); renderHistory(); }
+
+  /* Bandeau de saisie : le dernier lundi ou vendredi non renseigné, ou celui choisi dans la liste des jours à renseigner. */
+  function renderHero(s, regler, enCours) {
+    var jour = regler.indexOf(choisi) >= 0 ? choisi : regler[0] || '', f = $('ask');
+    if (f.getAttribute('data-date') !== jour) { f.setAttribute('data-date', jour); nb = null; askReset(); }
+    f.hidden = !enCours; $('pad').hidden = $('askNone').hidden = !jour;
+    $('volDate').textContent = jour ? (jour === today() ? 'Aujourd\'hui, ' + C.longDate(jour).toLowerCase() : C.longDate(jour)) : enCours && s.n ? 'Tout est à jour' : s.n ? moy(s.avgPlayers) + ' joueurs en moyenne' : 'Aucune séance';
+    $('volSub').textContent = jour ? 'Combien de joueurs ?' : !enCours ? plur(s.n, 'séance') + ', ' + plur(s.players, 'joueur') + ' au total' : 'Prochain créneau : ' + C.longDate(C.prochainCreneau(today())).toLowerCase();
+    renderPad();
+  }
+  function renderPad() {
+    $('pad').querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(Number(b.textContent) === nb)); });
+    var autre = nb != null && (nb < PAD_MIN || nb > PAD_MAX);
+    if (document.activeElement !== $('askN')) $('askN').value = autre ? nb : '';
+    $('askN').classList.toggle('on', autre);
+    $('askT').querySelectorAll('button').forEach(function (b, i) { b.setAttribute('aria-pressed', String(i === Math.min(tb, 3))); if (i === 3) b.textContent = tb > 3 ? tb : '3+'; });
+    var pret = nb != null || tb > 0;
+    $('askSave').classList.toggle('vide', !pret);
+    $('askSave').textContent = askWarn ? 'Confirmer quand même' : 'Enregistrer' + (nb != null ? ' ' + plur(nb, 'joueur') + (tb ? ' et ' + plur(tb, 'tube') : '') : tb ? ' ' + plur(tb, 'tube') : '');
   }
 
-  function renderHero(view, s, regler, enCours) {
-    var home = view === 'home', ask = home && regler.length > 0;
-    $('volTitle').hidden = home; $('volTitle').textContent = view === 'sea' ? 'Séances' : 'Stats';
-    $('ask').hidden = !ask; $('volOk').hidden = !home || ask;
-    if (ask) {
-      if ($('ask').getAttribute('data-date') !== regler[0]) { $('ask').setAttribute('data-date', regler[0]); $('askN').value = ''; askReset(); }
-      $('askDate').textContent = (regler[0] === today() ? 'Aujourd\'hui, ' : '') + (regler[0] === today() ? C.longDate(regler[0]).toLowerCase() : C.longDate(regler[0]));
-      $('askRest').textContent = regler.length > 1 ? 'Encore ' + (regler.length - 1) + ' à régler' : '';
-    } else {
-      $('volAvg').textContent = s.n ? moy(s.avgPlayers) + ' joueurs' : 'Aucune séance';
-      $('volNext').textContent = !enCours ? plur(s.n, 'séance') + ', ' + plur(s.players, 'joueur') + ' au total.'
-        : (s.n ? 'Toutes les séances sont saisies. ' : '') + 'Prochain créneau : ' + C.longDate(C.prochainCreneau(today())).toLowerCase() + '.';
-    }
-  }
-
-  function renderHome(s, sessions) {
-    $('volTubes').textContent = plur(s.tubes, 'tube') + ' sorti' + (s.tubes > 1 ? 's' : '');
-    $('volSub').textContent = plur(s.n, 'séance') + (s.n ? ', ' + moy(s.avgPlayers) + ' joueurs en moyenne' : '');
-    var max = maxi(sessions);
-    $('volLast').innerHTML = sessions.slice(0, 3).map(function (x) { return ligne('s', x, max); }).join('') || '<p class="empty" style="margin:8px 0 14px">Aucune séance cette saison.</p>';
-    renderBackupInfo(); renderHistory();
-  }
-  function maxi(sessions) { return Math.max.apply(null, sessions.map(function (x) { return x.players; }).concat([1])); }
-
-  /* Une ligne de la liste. k : s = séance, t = tubes, n = pas de séance, m = à régler. */
-  function ligne(k, x, max) {
-    var milieu = k === 's' ? '<span class="bar"><i style="width:' + x.players / max * 100 + '%"></i></span>' : '<span>' + (k === 't' ? 'Tubes sortis' : k === 'n' ? 'Pas de séance' : 'Séance à renseigner') + '</span>';
-    var droite = k === 's' ? plur(x.players, 'joueur') + (x.tubes ? '<small>+' + plur(x.tubes, 'tube') + '</small>' : '') : k === 't' ? '+' + x.tubes : k === 'm' ? 'Saisir' : '';
-    return '<button type="button" class="sea ' + k + '" data-k="' + k + '" data-id="' + esc(x.id) + '" data-date="' + x.date + '" aria-label="' + esc(C.longDate(x.date) + ' : ' + (k === 's' ? plur(x.players, 'joueur') : k === 't' ? plur(x.tubes, 'tube') + ' sortis' : k === 'n' ? 'pas de séance' : 'séance à renseigner')) + '">' +
-      '<span class="day">' + C.longDate(x.date).slice(0, 3).toLowerCase() + '<b>' + Number(x.date.slice(8)) + '</b></span>' + milieu + '<span class="a">' + droite + '</span></button>';
+  /* Une ligne de la liste. k : s = séance, t = tubes, n = pas de séance, m = à renseigner. */
+  function ligne(k, x) {
+    var j = C.longDate(x.date), milieu = k === 's' ? (x.tubes ? '+' + plur(x.tubes, 'tube') : '') : k === 't' ? 'Tubes sortis' : k === 'n' ? 'Pas de séance' : '';
+    var droite = k === 's' ? plur(x.players, 'joueur') : k === 't' ? '+' + plur(x.tubes, 'tube') : k === 'm' ? 'Saisir' : '';
+    return '<button type="button" class="sea ' + k + '" data-k="' + k + '" data-id="' + esc(x.id) + '" data-date="' + x.date + '"><span>' + (k === 'm' ? j : j.slice(0, 3) + '. ' + Number(x.date.slice(8))) + '</span><span class="m">' + milieu + '</span><b>' + droite + '</b></button>';
   }
 
   function renderSeances(st, saison, sessions, restocks, regler, s) {
-    $('volFilters').innerHTML = [['all', 'Tout'], ['s', 'Séances'], ['t', 'Tubes'], ['m', 'À régler' + (regler.length ? ' (' + regler.length + ')' : '')]].map(function (f) {
-      return '<button type="button" data-f="' + f[0] + '" aria-pressed="' + (filtre === f[0]) + '">' + f[1] + '</button>';
-    }).join('');
-    var ordre = { m: 0, s: 1, n: 2, t: 3 }, max = maxi(sessions), items = [], avecSeance = {};
-    function add(k, list) { if (filtre === 'all' || filtre === k) list.forEach(function (x) { items.push({ k: k, x: x }); }); }
+    var ordre = { s: 1, n: 2, t: 3 }, items = [], avecSeance = {}, n = regler.length;
+    function add(k, list) { list.forEach(function (x) { items.push({ k: k, x: x }); }); }
     sessions.forEach(function (x) { avecSeance[x.date] = true; });
-    add('s', sessions); add('t', restocks);
-    add('n', deSaison(st.noSessions, saison).filter(function (x) { return !avecSeance[x.date]; }));
-    add('m', regler.map(function (d) { return { id: d, date: d }; }));
+    var passes = regler.filter(function (d) { return d < today(); }).length;
+    $('volRegler').innerHTML = !n ? '' : '<button type="button" class="soft" id="reglerBtn" aria-expanded="' + reglerOuvert + '"><span>' + plur(n, 'jour') + ' à renseigner</span><span>' + (reglerOuvert ? 'Masquer' : 'Voir') + '</span></button>' +
+      (reglerOuvert ? '<div class="regler">' + regler.map(function (d) { return ligne('m', { id: d, date: d }); }).join('') + (passes > 1 ? '<button type="button" class="wide" id="noneAll">Aucune séance ces ' + passes + ' jours-là</button>' : '') + '</div>' : '');
+    $('volNb').textContent = plur(s.n, 'séance') + (s.n ? ', ' + moy(s.avgPlayers) + ' joueurs en moyenne' : '');
+    $('volTubes').textContent = tubesSeuls ? 'Tout voir' : plur(s.tubes, 'tube');
+    $('volTubes').hidden = !tubesSeuls && !restocks.length;
+    add('t', restocks);
+    if (!tubesSeuls) { add('s', sessions); add('n', deSaison(st.noSessions, saison).filter(function (x) { return !avecSeance[x.date]; })); }
     items.sort(function (a, b) { return a.x.date !== b.x.date ? (a.x.date < b.x.date ? 1 : -1) : ordre[a.k] - ordre[b.k] || recent(a.x, b.x); });
     var mois = [], html = '';
     items.forEach(function (i) { var m = i.x.date.slice(0, 7); if (mois.indexOf(m) < 0) mois.push(m); });
     mois.forEach(function (m) {
       function du(list) { return list.filter(function (x) { return x.date.slice(0, 7) === m; }); }
       html += '<div class="grp"><h2>' + titreMois(m + '-01') + '</h2><span>' + plur(du(sessions).length, 'séance') + ', ' + plur(total(du(restocks), 'tubes') + total(du(sessions), 'tubes'), 'tube') + '</span></div>' +
-        items.filter(function (i) { return i.x.date.slice(0, 7) === m; }).map(function (i) { return ligne(i.k, i.x, max); }).join('');
+        items.filter(function (i) { return i.x.date.slice(0, 7) === m; }).map(function (i) { return ligne(i.k, i.x); }).join('');
     });
-    if (!items.length) html = '<p class="empty">' + (filtre === 'm' ? 'Rien à régler : tous les lundis et vendredis sont renseignés.' : 'Rien cette saison.') + '</p>';
-    var passes = regler.filter(function (d) { return d < today(); }).length;
-    if (filtre === 'm' && passes > 1) html += '<button type="button" class="wide" id="noneAll">Aucune séance ces ' + passes + ' jours-là</button>';
-    $('volList').innerHTML = html;
+    $('volList').innerHTML = html || '<p class="empty">Rien cette saison.</p>';
   }
 
   function renderStats(st, s, sessions) {
@@ -237,7 +231,7 @@
       ['Tubes sortis cette saison', plur(s.tubes, 'tube') + ', ' + eur2(s.spent)], ['Coût par joueur et par séance', eur2(s.costPlayer)],
       ['Volants utilisés par séance', fr(s.volSession, 1)], ['Volants par joueur et par séance', fr(s.volPlayer, 2)], ['Joueurs au total', fr(s.players)]
     ].map(function (l) { return '<div class="line"><span>' + l[0] + '</span><b>' + l[1] + '</b></div>'; }).join('');
-    var l = sessions.slice().reverse(), max = maxi(l), many = l.length > 24;
+    var l = sessions.slice().reverse(), max = Math.max.apply(null, l.map(function (x) { return x.players; }).concat([1])), many = l.length > 24;
     $('stBars').innerHTML = l.length ? '<div class="bars' + (many ? ' many' : '') + '" role="img" aria-label="Nombre de joueurs à chaque séance, de ' + jourCourt(l[0].date) + ' à ' + jourCourt(l[l.length - 1].date) + ', maximum ' + max + '">' + l.map(function (x) {
       return '<span>' + (many ? '' : x.players) + '<i' + (C.weekday(x.date) === 5 ? '' : ' class="l"') + ' style="height:' + Math.round(x.players / max * 92) + 'px"></i></span>';
     }).join('') + '</div><div class="ends"><span>' + jourCourt(l[0].date) + '</span>' + (many ? '<span>' + max + ' joueurs au plus</span>' : '') + '<span>' + jourCourt(l[l.length - 1].date) + '</span></div>' : '<p class="note">Aucune séance cette saison.</p>';
@@ -293,12 +287,14 @@
   }
 
   /* Enregistre une séance. Si le jour était marqué « pas de séance », cette marque est retirée. */
-  function saveSession(old, d) {
+  function saveSession(old, d, tubes) {
     var sid = old ? old.id : newKey('s-'), marque = currentState().noSessions.some(function (n) { return n.date === d.date; });
     var list = [sessionEvent(sid, d, false)];
+    var rid = newKey('r-'), sortis = { date: d.date, tubes: tubes };
     if (marque) list.push(noSessionEvent(d.date, true));
-    commit(list, jourCourt(d.date) + ' : ' + plur(d.players, 'joueur'), function () {
-      return [old ? sessionEvent(sid, old, false) : sessionEvent(sid, d, true)].concat(marque ? [noSessionEvent(d.date, false)] : []);
+    if (tubes) list.push(restockEvent(rid, sortis, false));
+    commit(list, jourCourt(d.date) + ' : ' + plur(d.players, 'joueur') + (tubes ? ', ' + plur(tubes, 'tube') : ''), function () {
+      return [old ? sessionEvent(sid, old, false) : sessionEvent(sid, d, true)].concat(marque ? [noSessionEvent(d.date, false)] : [], tubes ? [restockEvent(rid, sortis, true)] : []);
     });
   }
   function markNone(dates) {
@@ -314,28 +310,41 @@
   function moyenneSaison() { return Math.round(C.stats(deSaison(currentState().sessions, C.saisonOf(today())), {}).avgPlayers) || 12; }
   function chiffres(input) { input.value = input.value.replace(/\D/g, ''); }
 
-  /* ----- Bandeau : le dernier jour non renseigné ----- */
-  var askWarn = false;
-  function askReset() { askWarn = false; $('askMsg').textContent = ''; $('askSave').textContent = 'Enregistrer la séance'; }
-  $('ask').addEventListener('click', function (e) {
-    var b = e.target.closest('[data-step]'); if (!b) return;
-    pas($('askN'), Number(b.getAttribute('data-step')), moyenneSaison(), 0, 60); askReset();
+  /* ----- Bandeau : pavé de nombres et tubes, enregistrés ensemble ----- */
+  var PAD_MIN = 6, PAD_MAX = 24, nb = null, tb = 0, choisi = null, askWarn = false;
+  function askReset() { askWarn = false; $('askMsg').textContent = ''; }
+  (function () {
+    var h = ''; for (var i = PAD_MIN; i <= PAD_MAX; i++) h += '<button type="button">' + i + '</button>';
+    $('pad').insertAdjacentHTML('afterbegin', h);
+    $('askT').insertAdjacentHTML('beforeend', ['0', '1', '2', '3+'].map(function (t) { return '<button type="button">' + t + '</button>'; }).join(''));
+  })();
+  $('pad').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var v = Number(b.textContent); nb = nb === v ? null : v; $('askN').value = ''; askReset(); renderPad();
   });
-  $('askN').addEventListener('input', function () { chiffres(this); askReset(); });
+  $('askN').addEventListener('input', function () { chiffres(this); nb = this.value === '' ? null : parseInt(this.value, 10); askReset(); renderPad(); });
+  $('askN').addEventListener('blur', renderPad);
+  $('askT').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    var i = [].indexOf.call(this.querySelectorAll('button'), b);
+    tb = i === 3 && tb >= 3 ? Math.min(40, tb + 1) : i; askReset(); renderPad();   // « 3+ » : chaque nouvelle touche ajoute un tube
+  });
   $('ask').addEventListener('submit', function (e) {
     e.preventDefault();
-    var d = { date: this.getAttribute('data-date'), players: parseInt($('askN').value, 10), tubes: 0 };
-    if (isNaN(d.players)) { $('askMsg').textContent = 'Indiquez le nombre de joueurs.'; $('askN').focus(); return; }
-    var v = C.validateSession(d, today(), currentState().sessions, null);
+    var t = tb, seul = nb == null, d = seul ? { date: today(), tubes: t } : { date: this.getAttribute('data-date'), players: nb, tubes: 0 };
+    if (seul && !t) { $('askMsg').textContent = $('pad').hidden ? 'Indiquez le nombre de tubes.' : 'Touchez le nombre de joueurs, ou de tubes.'; return; }
+    var v = seul ? C.validateRestock(d, today()) : C.validateSession(d, today(), currentState().sessions, null);
     if (v.errors.length || (v.warnings.length && !askWarn)) {
       $('askMsg').textContent = v.errors.concat(v.warnings).join(' ');
-      if (!v.errors.length) { askWarn = true; $('askSave').textContent = 'Confirmer quand même'; }
+      askWarn = !v.errors.length; renderPad();
       return;
     }
-    $('askN').blur(); $('askN').value = ''; askReset(); saveSession(null, d);
+    $('askN').blur(); $('askN').value = ''; nb = null; tb = 0; choisi = null; askReset();
+    if (!seul) return saveSession(null, d, t);
+    var rid = newKey('r-');
+    commit([restockEvent(rid, d, false)], '+' + plur(t, 'tube') + ' aujourd\'hui', function () { return [restockEvent(rid, d, true)]; });
   });
-  $('askNone').addEventListener('click', function () { markNone([$('ask').getAttribute('data-date')]); });
-  $('askRest').addEventListener('click', function () { go('sea', 'm'); });
+  $('askNone').addEventListener('click', function () { nb = null; choisi = null; markNone([$('ask').getAttribute('data-date')]); });
 
   /* ----- Fiche Séance ou Tubes -----
      o : { k: 's' | 't', x: fiche à modifier, date: jour proposé, etat: 'm' (à régler) ou 'n' (pas de séance) } */
@@ -402,31 +411,31 @@
   }
 
   /* ----- Navigation et listes ----- */
-  function go(view, f) { filtre = f || 'all'; UI.show('volants', view); }
+  function go(view) { tubesSeuls = reglerOuvert = false; choisi = null; UI.show('volants', view); }
   $('tabVolants').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     var k = b.getAttribute('data-k');
-    if (b.hasAttribute('data-f')) { filtre = b.getAttribute('data-f'); render(); $('scroll').scrollTop = 0; }
+    if (b.id === 'reglerBtn') { reglerOuvert = !reglerOuvert; render(); }
+    else if (b.id === 'volTubes') { tubesSeuls = !tubesSeuls; render(); }
+    else if (b.id === 'volAutre') fiche({ k: 's' });
+    else if (k === 'm') { choisi = b.getAttribute('data-date'); nb = null; render(); $('scroll').scrollTop = 0; }
     else if (b.id === 'noneAll') { var st = currentState(); markNone(aRegler(st).filter(function (d) { return d < today(); })); }
-    else if (k === 'm' || k === 'n') fiche({ k: 's', date: b.getAttribute('data-date'), etat: k });
+    else if (k === 'n') fiche({ k: 's', date: b.getAttribute('data-date'), etat: k });
     else if (k) {
       var x = currentState()[k === 's' ? 'sessions' : 'restocks'].filter(function (y) { return y.id === b.getAttribute('data-id'); })[0];
       if (x) fiche({ k: k, x: x });
     }
-    else if (b.hasAttribute('data-hid')) {
-      var ev = events.filter(function (y) { return y.id === b.getAttribute('data-hid'); })[0];
-      if (ev) addEvents([ficheEvent(ev, false)]).then(function () { toast('Version rétablie'); });
-    }
   });
-  $('volAll').addEventListener('click', function () { go('sea'); });
-  $('btnTubes').addEventListener('click', function () { fiche({ k: 't' }); });
-  $('ask').querySelectorAll('[data-step]').forEach(function (b) { b.innerHTML = UI.icon(b.getAttribute('data-step') === '1' ? 'plus' : 'minus', 24, 2.6); });
+  $('hist').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-hid]'); if (!b) return;
+    var ev = events.filter(function (y) { return y.id === b.getAttribute('data-hid'); })[0];
+    if (ev) addEvents([ficheEvent(ev, false)]).then(function () { $('backupMsg').textContent = 'Version rétablie : ' + fmtDate(ev.date) + '.'; });
+  });
 
   var mod = {
-    root: 'tabVolants', view: 'home', addLabel: 'Ajouter une séance ou des tubes',
-    nav: [['home', 'Accueil', 'home'], ['sea', 'Séances', 'cal'], ['stats', 'Stats', 'stats']],
+    root: 'tabVolants', view: 'home',
     seasons: function () { var st = currentState(); return st.sessions.concat(st.restocks).map(function (x) { return C.saisonOf(x.date); }); },
-    render: render, go: go, add: function () { fiche({ k: 's' }); }
+    render: render, go: go, reglages: renderReglages
   };
   UI.register('volants', mod);
 
@@ -443,7 +452,7 @@
   });
 
   /* ---------- Sauvegarde : configuration, export, import ---------- */
-  $('syncAlert').addEventListener('click', function () { $('backupCard').open = true; $('backupCard').scrollIntoView({ behavior: 'smooth' }); });
+  $('syncAlert').addEventListener('click', function () { UI.openReglages(cfg.url && cfg.token ? null : 'backupCard'); });
   $('btnSync').addEventListener('click', function () {
     cfg.url = $('cUrl').value.trim(); cfg.token = $('cToken').value.trim(); cfgSave();
     if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(cfg.url)) { $('backupMsg').textContent = 'L\'adresse doit ressembler à https://script.google.com/macros/s/…/exec'; return; }
