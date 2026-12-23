@@ -86,6 +86,8 @@
       }
     });
     var byDate = function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.id < b.id ? -1 : 1); };
+    /* Avant le solde de départ : hors du suivi de la banque. */
+    if (out.depart) out.ops.concat(out.transferts).forEach(function (o) { if (o.date <= out.depart.date) o.avant = true; });
     out.ops.sort(byDate); out.comptages.sort(byDate); out.transferts.sort(byDate); out.releves.sort(byDate);
     out.membres.sort(function (a, b) { return a.prenom.localeCompare(b.prenom, 'fr'); });
     return out;
@@ -130,17 +132,17 @@
     if (o.mode === 'espèces' || enAttente(o)) return 0;
     return o.sens === 'recette' ? o.montant : -o.montant;
   }
-  /* Solde en banque à une date (inclus), null tant que le solde de départ n'est pas saisi. */
+  /* Solde en banque à une date (inclus), null avant le solde de départ ou tant qu'il n'est pas saisi. */
   function banque(state, atIso) {
     var d = state.depart;
-    if (!d) return null;
+    if (!d || atIso < d.date) return null;
     return round2(state.ops.concat(state.transferts).reduce(function (t, o) {
       return o.date > d.date && o.date <= atIso ? t + mouvementBanque(o) : t;
     }, d.montant));
   }
 
-  /* À vérifier : passe par la banque et pas encore coché « vu sur le relevé ». */
-  function aVerifier(o) { return !o.verifie && mouvementBanque(o) !== 0; }
+  /* À vérifier : passe par la banque depuis le solde de départ, et pas encore coché « vu sur le relevé ». */
+  function aVerifier(o) { return !o.verifie && !o.avant && mouvementBanque(o) !== 0; }
 
   /* Doublons probables : même sens, même montant, 3 jours d'écart au plus. Deux cotisations entre elles ne comptent pas
      (beaucoup paient 50 € les mêmes jours), ni deux opérations déjà vues sur le relevé. Rend { id: autre opération }. */

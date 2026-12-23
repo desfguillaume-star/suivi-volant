@@ -331,9 +331,9 @@ function mouvementBanque_(o) {
   return estRecette_(o.sens) ? (Number(o.montant) || 0) : -(Number(o.montant) || 0);
 }
 
-/* Solde en banque à une date (incluse). Vide tant que le solde de départ n'est pas saisi dans l'appli. */
+/* Solde en banque à une date (incluse). Vide avant le solde de départ, ou tant que le solde de départ n'est pas saisi dans l'appli. */
 function soldeBanque_(by, iso) {
-  if (!by.depart) return '';
+  if (!by.depart || iso < by.depart.date) return '';
   function compte(x) { return x.date > by.depart.date && x.date <= iso; }
   return Math.round((Number(by.depart.montant)
     + somme_(by.op.filter(compte).map(mouvementBanque_))
@@ -410,16 +410,17 @@ function rebuildComptaSaison_(ss, saison, by) {
   // puis on n'écrit que celles de la saison (une cotisation peut être payée avant la rentrée).
   var lignes = by.op.concat(by.transfert.map(function (t) { return { transfert: true, date: t.date, montant: t.montant, verifie: t.verifie }; })).sort(byDate_);
   lignes = lignes.map(function (o) {
-    if (banque !== '' && o.date > by.depart.date) banque = Math.round((banque + (o.transfert ? Number(o.montant) || 0 : mouvementBanque_(o))) * 100) / 100;
+    if (!by.depart || o.date <= by.depart.date) return { o: o, banque: '' };   // avant le solde de départ : pas suivi
+    banque = Math.round((banque + (o.transfert ? Number(o.montant) || 0 : mouvementBanque_(o))) * 100) / 100;
     return { o: o, banque: banque };
   }).filter(function (l) { return saisonOp_(l.o) === saison; });
   var rows = lignes.map(function (l) {
-    var o = l.o, banque = l.banque, m = Number(o.montant) || 0;
-    if (o.transfert) return [dt_(o.date), 'Transfert', 'Dépôt d\'espèces en banque (' + m.toFixed(2).replace('.', ',') + ' €)', 'espèces', '', '', '', solde, banque, o.verifie ? 'oui' : 'non'];
+    var o = l.o, banque = l.banque, suivi = !by.depart || o.date > by.depart.date, m = Number(o.montant) || 0;
+    if (o.transfert) return [dt_(o.date), 'Transfert', 'Dépôt d\'espèces en banque (' + m.toFixed(2).replace('.', ',') + ' €)', 'espèces', '', '', '', solde, banque, o.verifie ? 'oui' : suivi ? 'non' : ''];
     var rec = estRecette_(o.sens), att = enAttente_(o);
     if (!att) solde = Math.round((solde + (rec ? m : -m)) * 100) / 100;
     return [dt_(o.date), o.categorie || '', o.libelle || '', o.mode || '', (rec && !att) ? m : '', rec ? '' : m, att ? m : '', solde, banque,
-      o.verifie ? 'oui' : mouvementBanque_(o) ? 'non' : ''];
+      o.verifie ? 'oui' : suivi && mouvementBanque_(o) ? 'non' : ''];
   });
   ecrireVue_(ss, nomOnglet_('Compta', saison),
     ['Date', 'Catégorie', 'Description', 'Mode de paiement', 'Recette (€)', 'Dépense (€)', 'Chèque en attente (€)', 'Solde de la saison (€)', 'Solde en banque (€)', 'Vu sur le relevé'],

@@ -80,6 +80,12 @@ assert.deepStrictEqual(K.totals(sb, '2026/2027'), K.totals(st, '2026/2027'), 'un
 assert.ok(K.saisonsFrom(evb, '2026-12-23').indexOf('2024/2025') < 0, 'la date du solde de départ n\'ouvre pas de saison');
 assert.strictEqual(K.mergeEvents([], evb).length, evb.length, 'les nouvelles fiches passent la fusion');
 assert.ok(K.recapCsv(sb, '2026/2027', '2026-12-23').indexOf('Solde en banque au 23/12/2026;934,2') >= 0);
+// solde de départ en cours de route : rien n'est suivi avant, tout est juste après
+var evd = events.concat([ev('depart', 'banque', { date: '2026-08-31', montant: 500 }, false, '2026-12-01T10:00:00Z')]), sd = K.computeState(evd), bd = ctx.donneesDepuis_(evd);
+assert.strictEqual(K.banque(sd, '2026-08-30'), null); assert.strictEqual(ctx.soldeBanque_(bd, '2026-08-30'), '');
+['2026-08-31', '2026-12-31'].forEach(function (d) { assert.strictEqual(ctx.soldeBanque_(bd, d), K.banque(sd, d)); });
+assert.strictEqual(K.banque(sd, '2026-12-31'), 504.2); assert.deepStrictEqual(K.totals(sd, '2025/2026'), K.totals(st, '2025/2026'));
+assert.strictEqual(K.filtrer(sd.ops, { averif: true }).filter(function (o) { return o.date <= '2026-08-31'; }).length, 0);
 // comparaison avec un relevé
 var cr = K.comparerReleve(sb, { date: '2026-12-31', montant: 934.2 });
 assert.strictEqual(cr.ecart, 0); assert.strictEqual(cr.aCocher.length, 5, 'à cocher : salle, tubes, Marie, Luc, dépôt');

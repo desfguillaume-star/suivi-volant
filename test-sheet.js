@@ -91,4 +91,8 @@ r = g.post([
 assert.ok(r.ok, 'reconstruction');
 assert.deepStrictEqual(g.lire('Compta 2026-2027').slice(1).map(function (l) { return l[8]; }), [1050, 1000, 990]);
 assert.deepStrictEqual(g.lire('Compta 2025-2026').slice(1).map(function (l) { return l[8]; }), [950]);
+// solde de départ avancé : colonne vide avant, juste après
+g.post([{ id: '6', ts: '2026-10-02T10:00:00Z', kind: 'depart', key: 'banque', data: { date: '2026-08-31', montant: 500 } }]);
+assert.deepStrictEqual(g.lire('Compta 2026-2027').slice(1).map(function (l) { return [l[8], l[9]]; }), [['', ''], [550, 'non'], [540, 'non']]);
+assert.deepStrictEqual(g.lire('Compta 2025-2026').slice(1).map(function (l) { return [l[8], l[9]]; }), [['', '']]);
 console.log('Sheet : tous les tests passent.');

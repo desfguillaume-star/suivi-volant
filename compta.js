@@ -154,7 +154,8 @@
     var at = arret(s), b = K.banque(st, at), n = ops.filter(K.aVerifier).length;
     if (b == null) return '<div class="hero-big"><div class="l">Résultat de la saison</div><div class="v">' + signe(K.totals(st, s).resultat) + '</div><button type="button" class="hero-link" id="heroDepart" style="margin-top:8px">Indiquer le solde en banque de départ</button></div>';
     return '<div class="hero-big"><div class="l">En banque' + (at < today() ? ' au ' + fmtDate(at) : '') + '</div><div class="v">' + (b < 0 ? '−' : '') + eur(Math.abs(b)) + '</div>' +
-      '<button type="button" class="hero-link" id="heroVerif" style="margin-top:8px">' + (n ? plur(n, 'opération') + ' à vérifier' : 'Tout est vérifié sur les relevés') + '</button></div>';
+      (at <= st.depart.date ? '<button type="button" class="hero-link" id="heroDepart" style="margin-top:8px">Solde de départ, lu sur le relevé</button></div>' :
+      '<button type="button" class="hero-link" id="heroVerif" style="margin-top:8px">' + (n ? plur(n, 'opération') + ' à vérifier' : 'Tout est vérifié sur les relevés') + '</button></div>');
   }
 
   function renderHome(st, s, ops, marques) {
@@ -235,11 +236,12 @@
   }
 
   function renderStats(st, s) {
-    var at = arret(s), mois = K.parMois(st, s, at), html = '<h2 class="st">Solde en banque, fin de mois</h2>';
-    if (!st.depart) html += '<button type="button" class="link" id="stDepart">Indiquer le solde en banque de départ</button>';
+    var at = arret(s), mois = K.parMois(st, s, at), titre = '<h2 class="st">Solde en banque, fin de mois</h2>', html = '';
+    if (!st.depart) html = titre + '<button type="button" class="link" id="stDepart">Indiquer le solde en banque de départ</button>';
     else {
       var debut = K.addDays(K.saisonBounds(s).debut, -1), k0 = debut.slice(0, 7), b0 = K.banque(st, debut);
-      html += courbe([{ k: k0, v: b0 }].concat(mois.filter(function (m) { return m.mois > k0; }).map(function (m) { return { k: m.mois, v: m.banque }; })).map(function (p) { p.nom = nomMois(p.k); return p; }));
+      var pts = [{ k: k0, v: b0 }].concat(mois.filter(function (m) { return m.mois > k0; }).map(function (m) { return { k: m.mois, v: m.banque }; })).filter(function (p) { return p.v != null; }).map(function (p) { p.nom = nomMois(p.k); return p; });
+      if (pts.length > 1) html = titre + courbe(pts);   // rien à tracer avant le solde de départ
     }
     var max = Math.max.apply(null, mois.map(function (m) { return Math.max(m.recettes, m.depenses); }).concat([1]));
     function barre(v, cls) { return '<span class="b"><i class="' + cls + '" style="width:' + v / max * 68 + '%"></i>' + eur(v) + '</span>'; }
@@ -398,7 +400,7 @@
   /* Solde de départ du compte, lu sur un relevé. */
   function departSheet() {
     var d = state().depart;
-    UI.sheet('Solde de départ', '<form id="shForm" novalidate autocomplete="off"><p class="note" style="margin-top:8px">Le solde du compte lu sur le relevé, à la veille de la première opération saisie dans l\'appli. Le solde en banque se calcule ensuite tout seul.</p>' +
+    UI.sheet('Solde de départ', '<form id="shForm" novalidate autocomplete="off"><p class="note" style="margin-top:8px">Le solde du compte lu sur un relevé. Le solde en banque se calcule ensuite tout seul, avec les opérations qui suivent cette date.</p>' +
       champSolde('Solde sur le relevé en euros', d && d.montant) + champDate(d ? d.date : K.addDays(K.DEBUT_COMPTA, -1)) + FIN + '</form>');
     if (!d) $('shAmt').focus();
     onSubmit(function () {
