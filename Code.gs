@@ -1,5 +1,5 @@
 /**
- * Sauvegarde de l'appli La Plume Beynatoise : volants + compta (version 3)
+ * Sauvegarde de l'appli La Plume Beynatoise : volants + compta (version 4)
  *
  * MISE EN SERVICE (une seule fois) :
  *   1. Ci-dessous, remplacez CHANGEZ-MOI par un mot de passe de votre choix (ex. plume-beynat-2026), sans espace.
@@ -35,7 +35,9 @@ var COULEUR_TITRE = '#2e7d4f';
 
 var COLS_JOURNAL = ['id', 'ts', 'type', 'sid', 'date', 'joueurs', 'tubes', 'supprimee', 'prixTube', 'stockAvant', 'achetes'];
 
-var KINDS_COMPTA = ['op', 'cheque', 'espece', 'comptage', 'membre'];
+// Version annoncée à l'appli : à partir de 4, le script connaît le solde de départ, les dépôts d'espèces et les relevés.
+var VERSION = 4;
+var KINDS_COMPTA = ['op', 'cheque', 'espece', 'comptage', 'membre', 'depart', 'transfert', 'releve'];
 var COLS_COMPTA = ['id', 'ts', 'kind', 'key', 'data', 'supprime'];
 
 function doPost(e) {
@@ -54,6 +56,12 @@ function doPost(e) {
       if (sa) touchees[sa] = true;
       if (KINDS_COMPTA.indexOf(ev.kind) >= 0) comptaEv.push(ev); else volantsEv.push(ev);
     });
+    // Une fiche corrigée peut changer de saison : l'ancienne saison est à reconstruire aussi.
+    if (comptaEv.length) {
+      var cles = {};
+      comptaEv.forEach(function (ev) { cles[ev.kind + ':' + ev.key] = true; });
+      readComptaJournal_().forEach(function (ev) { if (cles[ev.kind + ':' + ev.key]) touchees[saisonEvenement_(ev)] = true; });
+    }
     var added = 0;
     if (volantsEv.length) added += appendVolants_(volantsEv);
     if (comptaEv.length) added += appendCompta_(comptaEv);
@@ -64,7 +72,7 @@ function doPost(e) {
     } catch (errMise) {
       Logger.log('Mise en forme : ' + errMise);
     }
-    return json_({ ok: true, ids: ids, added: added });
+    return json_({ ok: true, version: VERSION, ids: ids, added: added });
   } catch (err) {
     return json_({ ok: false, error: String(err) });
   } finally {
@@ -112,7 +120,7 @@ function appendCompta_(events) {
 
 function doGet(e) {
   if (!e || !e.parameter || !tokenOk_(e.parameter.token)) return json_({ ok: false, error: 'token' });
-  return json_({ ok: true, events: readJournal_(), compta: readComptaJournal_() });
+  return json_({ ok: true, version: VERSION, events: readJournal_(), compta: readComptaJournal_() });
 }
 
 /* ---------- Journaux bruts (données de sauvegarde) ---------- */
@@ -212,6 +220,7 @@ function triParDate_(list) {
 /* Même règles que l'appli (compta-core.js) : le test test-compta.js vérifie que les deux donnent les mêmes totaux.
  * - Un chèque reçu (recette en mode « chèque ») n'est compté qu'une fois encaissé (« pointe »).
  * - Une cotisation payée devient automatiquement une recette « Adhésions ».
+ * - Solde en banque = solde de départ + opérations hors espèces + dépôts d'espèces (ni recette ni dépense).
  * - Les anciennes fiches « cheque » et « espece » sont relues comme des opérations. */
 function donneesCompta_() { return donneesDepuis_(readComptaJournal_()); }
 
@@ -219,7 +228,7 @@ function donneesDepuis_(events) {
   var tries = events.slice().sort(function (a, b) { return a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : (a.id < b.id ? -1 : 1); });
   var latest = {};
   tries.forEach(function (e) { latest[e.kind + ':' + e.key] = e; });
-  var by = { op: [], membre: [] };
+  var by = { op: [], membre: [], transfert: [], depart: null };
   Object.keys(latest).forEach(function (k) {
     var e = latest[k];
     if (e.deleted) return;
@@ -232,13 +241,15 @@ function donneesDepuis_(events) {
       var rec = d.sens === 'entree';
       by.op.push({ date: d.date, sens: rec ? 'recette' : 'depense', libelle: d.libelle, montant: d.montant, categorie: rec ? 'Divers recettes' : 'Divers dépenses', mode: 'espèces', pointe: true });
     } else if (e.kind === 'membre') by.membre.push(d);
+    else if (e.kind === 'transfert') by.transfert.push(d);
+    else if (e.kind === 'depart') by.depart = d;
   });
   by.membre.forEach(function (m) {
     var montant = Number(m.montant) || 0;
     if (m.paye && montant > 0) {
       by.op.push({
         date: m.date, saison: normaliserSaison_(m.saison || saisonDe_(m.date)), sens: 'recette',
-        categorie: 'Adhésions', libelle: 'Cotisation ' + (m.prenom || ''), montant: montant, mode: m.mode || 'virement', pointe: true
+        categorie: 'Adhésions', libelle: 'Cotisation ' + (m.prenom || ''), montant: montant, mode: m.mode || 'virement', pointe: true, verifie: !!m.verifie
       });
     }
   });
@@ -314,6 +325,21 @@ function bilanParSaison_(by) {
   return Object.keys(saisons).sort().map(function (k) { return saisons[k]; });
 }
 
+/* Mouvement du compte en banque : tout sauf les espèces et les chèques en attente. */
+function mouvementBanque_(o) {
+  if (o.mode === 'espèces' || enAttente_(o)) return 0;
+  return estRecette_(o.sens) ? (Number(o.montant) || 0) : -(Number(o.montant) || 0);
+}
+
+/* Solde en banque à une date (incluse). Vide tant que le solde de départ n'est pas saisi dans l'appli. */
+function soldeBanque_(by, iso) {
+  if (!by.depart) return '';
+  function compte(x) { return x.date > by.depart.date && x.date <= iso; }
+  return Math.round((Number(by.depart.montant)
+    + somme_(by.op.filter(compte).map(mouvementBanque_))
+    + somme_(by.transfert.filter(compte).map(function (t) { return Number(t.montant) || 0; }))) * 100) / 100;
+}
+
 function sommeCategorie_(by, categorie, saison, recette) {
   return by.op.reduce(function (total, o) {
     if (o.categorie === categorie && saisonOp_(o) === saison && estRecette_(o.sens) === recette && !enAttente_(o)) return total + (Number(o.montant) || 0);
@@ -380,17 +406,27 @@ function titreBloc_(sh, r, texte) {
 /* ---------- Feuilles par saison ---------- */
 function rebuildComptaSaison_(ss, saison, by) {
   var solde = 0;
-  var rows = by.op.filter(function (o) { return saisonOp_(o) === saison; })
-    .sort(byDate_)
-    .map(function (o) {
-      var m = Number(o.montant) || 0;
-      var rec = estRecette_(o.sens), att = enAttente_(o);
-      if (!att) solde += rec ? m : -m;
-      return [dt_(o.date), o.categorie || '', o.libelle || '', o.mode || '', (rec && !att) ? m : '', rec ? '' : m, att ? m : '', solde];
-    });
+  var lignes = by.op.filter(function (o) { return saisonOp_(o) === saison; })
+    .concat(by.transfert.filter(function (t) { return saisonDe_(t.date) === saison; }).map(function (t) { return { transfert: true, date: t.date, montant: t.montant, verifie: t.verifie }; }))
+    .sort(byDate_);
+  // Solde en banque après chaque ligne : on part du solde de la veille de la première, puis on suit l'ordre de la feuille.
+  var banque = by.depart && lignes.length ? soldeBanque_(by, veille_(lignes[0].date)) : '';
+  var rows = lignes.map(function (o) {
+    var m = Number(o.montant) || 0;
+    if (banque !== '' && o.date > by.depart.date) banque = Math.round((banque + (o.transfert ? m : mouvementBanque_(o))) * 100) / 100;
+    if (o.transfert) return [dt_(o.date), 'Transfert', 'Dépôt d\'espèces en banque (' + m.toFixed(2).replace('.', ',') + ' €)', 'espèces', '', '', '', solde, banque, o.verifie ? 'oui' : 'non'];
+    var rec = estRecette_(o.sens), att = enAttente_(o);
+    if (!att) solde = Math.round((solde + (rec ? m : -m)) * 100) / 100;
+    return [dt_(o.date), o.categorie || '', o.libelle || '', o.mode || '', (rec && !att) ? m : '', rec ? '' : m, att ? m : '', solde, banque,
+      o.verifie ? 'oui' : mouvementBanque_(o) ? 'non' : ''];
+  });
   ecrireVue_(ss, nomOnglet_('Compta', saison),
-    ['Date', 'Catégorie', 'Description', 'Mode de paiement', 'Recette (€)', 'Dépense (€)', 'Chèque en attente (€)', 'Solde (€)'],
-    rows, { 1: DATE_FR, 5: EUR, 6: EUR, 7: EUR, 8: EUR });
+    ['Date', 'Catégorie', 'Description', 'Mode de paiement', 'Recette (€)', 'Dépense (€)', 'Chèque en attente (€)', 'Solde de la saison (€)', 'Solde en banque (€)', 'Vu sur le relevé'],
+    rows, { 1: DATE_FR, 5: EUR, 6: EUR, 7: EUR, 8: EUR, 9: EUR });
+}
+
+function veille_(iso) {
+  return new Date(Date.parse(iso + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
 }
 
 function rebuildMembresSaison_(ss, saison, by) {
@@ -427,13 +463,17 @@ function rebuildVolantsSaison_(ss, saison, etat) {
   sh.autoResizeColumns(1, 8);
 }
 
-/* saisonsCibles : saisons à reconstruire (null = toutes). Le Bilan est toujours recalculé. */
+/* saisonsCibles : saisons touchées (null = toutes). Les saisons suivantes sont refaites aussi, car leur solde en banque en dépend.
+ * Le Bilan est toujours recalculé. */
 function reconstruireTout_(saisonsCibles) {
   var ss = SpreadsheetApp.getActive();
   var etat = etatVolants_();
   var by = donneesCompta_();
   var saisons = saisonsConnues_(etat, by);
-  var aFaire = saisons.filter(function (s) { return !saisonsCibles || saisonsCibles.indexOf(s) >= 0 || !ss.getSheetByName(nomOnglet_('Compta', s)); });
+  // Saison vidée par une correction : sa feuille existe encore, on la refait à vide.
+  (saisonsCibles || []).forEach(function (s) { if (saisons.indexOf(s) < 0 && ss.getSheetByName(nomOnglet_('Compta', s))) saisons.push(s); });
+  saisons.sort();
+  var aFaire = saisons.filter(function (s) { return !saisonsCibles || saisonsCibles.some(function (c) { return c <= s; }) || !ss.getSheetByName(nomOnglet_('Compta', s)); });
 
   aFaire.forEach(function (s) {
     rebuildComptaSaison_(ss, s, by);
@@ -493,10 +533,10 @@ function rebuildBilan_(ss, saisons, etat, by) {
   var bilanCompta = bilanParSaison_(by);
   var lignesCompta = saisons.map(function (s) {
     var b = bilanCompta.filter(function (x) { return x.saison === s; })[0] || { recettes: 0, depenses: 0, attente: 0 };
-    return [s, b.recettes, b.depenses, b.recettes - b.depenses, b.attente];
+    return [s, b.recettes, b.depenses, b.recettes - b.depenses, b.attente, soldeBanque_(by, s.slice(5) + '-08-31')];
   });
   r = titreBloc_(sh, r, 'Comptabilité par saison');
-  r = ecrireBloc_(sh, r, ['Saison', 'Recettes (€)', 'Dépenses (€)', 'Solde (€)', 'Chèques en attente (€)'], lignesCompta, [null, EUR, EUR, EUR, EUR]);
+  r = ecrireBloc_(sh, r, ['Saison', 'Recettes (€)', 'Dépenses (€)', 'Solde (€)', 'Chèques en attente (€)', 'Banque en fin de saison (€)'], lignesCompta, [null, EUR, EUR, EUR, EUR, EUR]);
 
   var formatsSaisons = [null];
   saisons.forEach(function () { formatsSaisons.push(EUR); });

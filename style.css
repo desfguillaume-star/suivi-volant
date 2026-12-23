@@ -188,3 +188,4 @@ h2.st{margin:24px 0 6px}
 .sticky+div>.grp:first-child{padding-top:10px}
 .histo{margin-top:6px;font-size:14px;color:var(--mute)} .histo summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer;list-style:none;text-decoration:underline;text-underline-offset:3px}
 .histo summary::-webkit-details-marker{display:none} .histo p{padding:6px 0;border-top:1px solid var(--line)}
+.note.warn{color:var(--warn)} .del.quiet{color:var(--mute)}

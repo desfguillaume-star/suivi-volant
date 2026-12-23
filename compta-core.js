@@ -6,6 +6,8 @@
    - Chèque reçu : recette en mode « chèque », comptée seulement une fois encaissée (« pointe »).
    - Espèces : opérations en mode « espèces » ; la caisse se calcule dessus.
    - Cotisation : un membre payé crée automatiquement une recette « Adhésions ».
+   - Banque : solde de départ (« depart ») + opérations hors espèces + dépôts d'espèces (« transfert », ni recette ni dépense).
+     « verifie » = vu sur le relevé de banque. « releve » = solde lu sur un relevé, pour repérer un écart.
    Les anciennes fiches « cheque » et « espece » du journal sont relues comme des opérations. */
 (function (root) {
   'use strict';
@@ -16,7 +18,9 @@
   var MODES_ACCEPTES = MODES.concat(['autre']);
   var COTISATION_DEFAUT = 50;
   var DEBUT_COMPTA = '2025-09-01';
-  var KINDS = ['op', 'cheque', 'espece', 'comptage', 'membre'];
+  var KINDS = ['op', 'cheque', 'espece', 'comptage', 'membre', 'depart', 'transfert', 'releve'];
+  /* Fiches que l'ancien Code.gs ne connaît pas : elles ne partent que si le script répond « version » 4 ou plus. */
+  var KINDS_V4 = ['depart', 'transfert', 'releve'];
 
   function cmpEvents(a, b) { if (a.ts !== b.ts) return a.ts < b.ts ? -1 : 1; return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; }
 
@@ -35,7 +39,7 @@
     set[cur] = true;
     /* Toutes les saisons depuis le début de la compta, même sans écriture encore. */
     for (var s = saisonOf(DEBUT_COMPTA); s <= cur; s = saisonOf(addDays(saisonBounds(s).fin, 1))) set[s] = true;
-    events.forEach(function (e) { if (e.data && DATE_RE.test(e.data.date || '')) set[saisonOf(e.data.date)] = true; });
+    events.forEach(function (e) { if (e.kind !== 'depart' && e.data && DATE_RE.test(e.data.date || '')) set[saisonOf(e.data.date)] = true; });
     return Object.keys(set).sort();
   }
 
@@ -44,17 +48,17 @@
 
   /* Données enregistrées d'une fiche, sans les champs calculés. Tout nouveau champ s'ajoute ici, sinon il se perd à la modification. */
   function opData(o) {
-    return { date: o.date, sens: o.sens, libelle: o.libelle, montant: o.montant, categorie: o.categorie, mode: o.mode, pointe: !!o.pointe };
+    return { date: o.date, sens: o.sens, libelle: o.libelle, montant: o.montant, categorie: o.categorie, mode: o.mode, pointe: !!o.pointe, verifie: !!o.verifie };
   }
   function membreData(m) {
-    return { prenom: m.prenom, saison: m.saison, paye: !!m.paye, mode: m.mode || 'virement', montant: m.montant, date: m.date };
+    return { prenom: m.prenom, saison: m.saison, paye: !!m.paye, mode: m.mode || 'virement', montant: m.montant, date: m.date, verifie: !!m.verifie };
   }
 
   /* État courant : dernière version de chaque fiche, supprimées exclues. */
   function computeState(events) {
     var latest = {};
     events.slice().sort(cmpEvents).forEach(function (e) { latest[e.kind + ':' + e.key] = e; });
-    var out = { ops: [], comptages: [], membres: [] };
+    var out = { ops: [], comptages: [], membres: [], transferts: [], releves: [], depart: null };
     Object.keys(latest).forEach(function (k) {
       var e = latest[k];
       if (e.deleted) return;
@@ -67,6 +71,9 @@
         var rec2 = rec.sens === 'entree';
         out.ops.push({ id: rec.id, legacy: 'espece', date: rec.date, sens: rec2 ? 'recette' : 'depense', libelle: rec.libelle, montant: rec.montant, categorie: rec2 ? 'Divers recettes' : 'Divers dépenses', mode: 'espèces' });
       }
+      else if (e.kind === 'depart') { if (!out.depart || out.depart.ts < rec.ts) out.depart = rec; }
+      else if (e.kind === 'releve') out.releves.push(rec);
+      else if (e.kind === 'transfert') out.transferts.push(Object.assign(rec, { id: 't-' + rec.id, sens: 'transfert', libelle: 'Dépôt d\'espèces en banque', categorie: 'Transfert', mode: 'depot' }));
       else if (e.kind === 'comptage') out.comptages.push(rec);
       else if (e.kind === 'membre') out.membres.push(rec);
     });
@@ -75,11 +82,11 @@
       var montant = Number(m.montant) || 0;
       if (m.paye && montant > 0) {
         out.ops.push({ id: 'm-' + m.id, ts: m.ts, date: m.date || saisonBounds(m.saison).debut, saison: m.saison, sens: 'recette',
-          libelle: 'Cotisation ' + m.prenom, montant: montant, categorie: 'Adhésions', mode: m.mode || 'virement', pointe: true, auto: true });
+          libelle: 'Cotisation ' + m.prenom, montant: montant, categorie: 'Adhésions', mode: m.mode || 'virement', pointe: true, verifie: !!m.verifie, auto: true });
       }
     });
     var byDate = function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.id < b.id ? -1 : 1); };
-    out.ops.sort(byDate); out.comptages.sort(byDate);
+    out.ops.sort(byDate); out.comptages.sort(byDate); out.transferts.sort(byDate); out.releves.sort(byDate);
     out.membres.sort(function (a, b) { return a.prenom.localeCompare(b.prenom, 'fr'); });
     return out;
   }
@@ -109,12 +116,55 @@
       if (c.date <= atIso && (!dernier || c.date > dernier.date || (c.date === dernier.date && c.ts > dernier.ts))) dernier = c;
     });
     var solde = dernier ? dernier.montant : 0;
-    state.ops.forEach(function (o) {
-      if (o.mode !== 'espèces' || o.date > atIso || enAttente(o)) return;
+    state.ops.concat(state.transferts).forEach(function (o) {
+      if ((o.mode !== 'espèces' && o.sens !== 'transfert') || o.date > atIso || enAttente(o)) return;
       if (dernier && (o.date < dernier.date || (o.date === dernier.date && o.ts <= dernier.ts))) return;
       solde += o.sens === 'recette' ? o.montant : -o.montant;
     });
     return { solde: round2(solde), comptage: dernier };
+  }
+
+  /* Mouvements du compte en banque, en euros : tout sauf les espèces et les chèques en attente. Un dépôt d'espèces entre en banque. */
+  function mouvementBanque(o) {
+    if (o.sens === 'transfert') return o.montant;
+    if (o.mode === 'espèces' || enAttente(o)) return 0;
+    return o.sens === 'recette' ? o.montant : -o.montant;
+  }
+  /* Solde en banque à une date (inclus), null tant que le solde de départ n'est pas saisi. */
+  function banque(state, atIso) {
+    var d = state.depart;
+    if (!d) return null;
+    return round2(state.ops.concat(state.transferts).reduce(function (t, o) {
+      return o.date > d.date && o.date <= atIso ? t + mouvementBanque(o) : t;
+    }, d.montant));
+  }
+
+  /* À vérifier : passe par la banque et pas encore coché « vu sur le relevé ». */
+  function aVerifier(o) { return !o.verifie && mouvementBanque(o) !== 0; }
+
+  /* Doublons probables : même sens, même montant, 3 jours d'écart au plus. Deux cotisations entre elles ne comptent pas
+     (beaucoup paient 50 € les mêmes jours), ni deux opérations déjà vues sur le relevé. Rend { id: autre opération }. */
+  function doublons(ops) {
+    var out = {};
+    ops.forEach(function (a, i) {
+      ops.slice(i + 1).forEach(function (b) {
+        if (a.sens !== b.sens || a.montant !== b.montant || (a.auto && b.auto) || (a.verifie && b.verifie)) return;
+        if (Math.abs(Date.parse(a.date) - Date.parse(b.date)) > 3 * 86400000) return;
+        if (!out[a.id]) out[a.id] = b;
+        if (!out[b.id]) out[b.id] = a;
+      });
+    });
+    return out;
+  }
+
+  /* Compare un relevé { date, montant } au solde calculé. pistes : opérations du même montant que l'écart, qui peuvent l'expliquer. */
+  function comparerReleve(state, r) {
+    var calcule = banque(state, r.date);
+    if (calcule == null) return null;
+    var ecart = round2(r.montant - calcule);
+    return { date: r.date, montant: r.montant, calcule: calcule, ecart: ecart,
+      pistes: ecart ? state.ops.concat(state.transferts).filter(function (o) { return o.date > state.depart.date && o.date <= r.date && round2(o.montant) === Math.abs(ecart); }) : [],
+      aCocher: state.ops.concat(state.transferts).filter(function (o) { return o.date > state.depart.date && o.date <= r.date && aVerifier(o); }) };
   }
 
   /* Répartition par catégorie pour une saison : { recettes: {cat: €}, depenses: {cat: €} }. */
@@ -132,26 +182,26 @@
   function sansAccent(s) { return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u00a0\u202f]/g, ' ').toLowerCase(); }
   function texteOp(o) {
     var m = Number(o.montant).toFixed(2), p = o.date.split('-');
-    return sansAccent([o.libelle, o.categorie, o.mode, m.replace('.', ','), m, p[2] + '/' + p[1] + '/' + p[0], MOIS[Number(p[1]) - 1] + ' ' + p[0], enAttente(o) ? 'en attente' : ''].join(' | '));
+    return sansAccent([o.libelle, o.categorie, o.mode, m.replace('.', ','), m, p[2] + '/' + p[1] + '/' + p[0], MOIS[Number(p[1]) - 1] + ' ' + p[0], enAttente(o) ? 'en attente' : '', o.note || ''].join(' | '));
   }
   function filtrer(ops, f) {
     var q = sansAccent(f.q || '').trim();
     return ops.filter(function (o) {
-      return (!f.sens || o.sens === f.sens) && (!f.mode || o.mode === f.mode) && (!f.categorie || o.categorie === f.categorie) && (!q || texteOp(o).indexOf(q) >= 0);
+      return (!f.averif || aVerifier(o)) && (!f.sens || o.sens === f.sens) && (!f.mode || o.mode === f.mode) && (!f.categorie || o.categorie === f.categorie) && (!q || texteOp(o).indexOf(q) >= 0);
     });
   }
   /* Somme d'une liste : recettes moins dépenses, sans les chèques en attente. */
   function somme(ops) {
-    return round2(ops.reduce(function (t, o) { return enAttente(o) ? t : t + (o.sens === 'recette' ? o.montant : -o.montant); }, 0));
+    return round2(ops.reduce(function (t, o) { return enAttente(o) || o.sens === 'transfert' ? t : t + (o.sens === 'recette' ? o.montant : -o.montant); }, 0));
   }
 
   /* Historique d'une fiche : ce qui a changé à chaque correction, du plus récent au plus ancien. */
-  var CHAMPS = { sens: 'sens', libelle: 'description', prenom: 'prénom', montant: 'montant', categorie: 'catégorie', mode: 'mode', date: 'date', paye: 'payé', pointe: 'encaissé' };
+  var CHAMPS = { sens: 'sens', libelle: 'description', prenom: 'prénom', montant: 'montant', categorie: 'catégorie', mode: 'mode', date: 'date', paye: 'payé', pointe: 'encaissé', verifie: 'vu sur le relevé' };
   function corrections(events, kind, key) {
     var avant = null;
     function txt(c, v) { return typeof v === 'boolean' ? (v ? 'oui' : 'non') : c === 'montant' ? fr(v) + ' €' : c === 'date' ? String(v).split('-').reverse().join('/') : c === 'sens' ? (v === 'recette' ? 'recette' : 'dépense') : String(v); }
     return events.filter(function (e) { return e.kind === kind && e.key === key; }).sort(cmpEvents).map(function (e) {
-      var d = e.data || {}, diff = [];
+      var d = Object.assign({}, e.data, { verifie: !!(e.data || {}).verifie }), diff = [];
       if (avant) Object.keys(CHAMPS).forEach(function (c) { if (d[c] !== avant[c] && d[c] != null && avant[c] != null) diff.push(CHAMPS[c] + ' : ' + txt(c, avant[c]) + ' → ' + txt(c, d[c])); });
       var t = !avant ? 'Saisie' : e.deleted ? 'Suppression' : diff.join(', ') || 'Enregistrée sans changement';
       avant = d;
@@ -200,6 +250,19 @@
     if (typeof d.montant !== 'number' || !isFinite(d.montant) || d.montant < 0 || d.montant > 100000) e.push('Montant compté invalide.');
     return { errors: e, warnings: [] };
   }
+  /* Solde de départ ou solde d'un relevé : le compte peut être à découvert, donc un montant négatif est accepté. */
+  function validateSolde(d, todayIso) {
+    var e = [];
+    if (!DATE_RE.test(d.date || '') || isNaN(Date.parse(d.date)) || d.date > todayIso) e.push('Date invalide (pas dans le futur).');
+    if (typeof d.montant !== 'number' || !isFinite(d.montant) || Math.abs(d.montant) > 1000000) e.push('Montant invalide.');
+    return { errors: e, warnings: [] };
+  }
+  function validateTransfert(d, todayIso) {
+    var e = [];
+    if (!validDate(d.date, todayIso)) e.push('Date invalide (à partir du 01/09/2025, pas dans le futur).');
+    if (!validMontant(d.montant)) e.push('Montant : nombre positif, 2 décimales maximum.');
+    return { errors: e, warnings: [] };
+  }
   function validateMembre(d) {
     var e = [];
     if (!d.prenom || !/^[A-Za-zÀ-ÿ'-]{2,20}( [A-Za-zÀ-ÿ]\.?)?$/.test(d.prenom.trim())) e.push('Un seul prénom (tiret accepté), 2 à 20 lettres, puis au plus l\'initiale du nom (ex. Marie B.) : pas de nom de famille.');
@@ -224,13 +287,15 @@
   }
 
   /* Récap annuel en CSV (séparateur ;), pour l'AG. */
-  function recapCsv(state, label) {
+  function recapCsv(state, label, todayIso) {
     var t = totals(state, label), lines = [];
     lines.push('Récapitulatif saison ' + label);
     lines.push('Recettes;' + fr(t.recettes));
     lines.push('Dépenses;' + fr(t.depenses));
     lines.push('Résultat;' + fr(t.resultat));
     lines.push('Chèques en attente (non comptés);' + fr(t.chequesAttente));
+    var fin = saisonBounds(label).fin, at = todayIso && todayIso < fin ? todayIso : fin, b = banque(state, at);
+    if (b != null) lines.push('Solde en banque au ' + at.split('-').reverse().join('/') + ';' + fr(b));
     var cats = parCategorie(state, label);
     [['Recettes par catégorie', cats.recettes], ['Dépenses par catégorie', cats.depenses]].forEach(function (b) {
       lines.push('');
@@ -248,13 +313,14 @@
   function fr(n) { return String(round2(n)).replace('.', ','); }
 
   root.ComptaCore = {
-    CATEGORIES_RECETTES: CATEGORIES_RECETTES, CATEGORIES_DEPENSES: CATEGORIES_DEPENSES, MODES: MODES,
+    CATEGORIES_RECETTES: CATEGORIES_RECETTES, CATEGORIES_DEPENSES: CATEGORIES_DEPENSES, MODES: MODES, KINDS_V4: KINDS_V4,
     COTISATION_DEFAUT: COTISATION_DEFAUT, DEBUT_COMPTA: DEBUT_COMPTA,
     cmpEvents: cmpEvents, saisonOf: saisonOf, saisonBounds: saisonBounds, saisonsFrom: saisonsFrom,
     computeState: computeState, totals: totals, caisse: caisse, parCategorie: parCategorie, membresSaison: membresSaison,
     aReconduire: aReconduire, enAttente: enAttente, inSaison: inSaison,
     validateOp: validateOp, validateComptage: validateComptage, validateMembre: validateMembre,
     validDate: validDate, opData: opData, membreData: membreData,
+    banque: banque, aVerifier: aVerifier, doublons: doublons, comparerReleve: comparerReleve, validateSolde: validateSolde, validateTransfert: validateTransfert,
     filtrer: filtrer, somme: somme, corrections: corrections,
     mergeEvents: mergeEvents, recapCsv: recapCsv, addDays: addDays
   };

@@ -4,7 +4,7 @@
   var esc = UI.esc, today = UI.today, toast = UI.toast, plur = UI.plur;
   var $ = function (id) { return document.getElementById(id); };
   var ready = false, db = null, events = [], cfg = { url: '', token: '' }, syncing = false, syncTimer = null;
-  var showPaid = false, F = { sens: '', mode: '', categorie: '', q: '' };   // filtres de la liste des opérations
+  var showPaid = false, F = { sens: '', mode: '', categorie: '', q: '', averif: false };   // filtres de la liste des opérations
 
   /* ---------- utilitaires ---------- */
   function eur(n) { return (n == null || isNaN(n)) ? '–' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }); }
@@ -45,21 +45,32 @@
   /* Une seule configuration pour toute l'appli : celle des volants (adresse + code secret). */
   function cfgLoad() { try { var c = JSON.parse(localStorage.getItem('volants-cfg') || '{}'); cfg.url = c.url || ''; cfg.token = c.token || ''; } catch (e) {} }
 
-  function record(kind, key, data, deleted) {
-    var ev = { id: newId(), ts: new Date().toISOString(), kind: kind, key: key, data: data, deleted: !!deleted, synced: false };
-    events.push(ev); mirrorSave();
-    idbPut([ev]).then(function (ok) { if (!ok) toast('Stockage de secours uniquement'); });
+  function record(kind, key, data, deleted) { return recordAll([[kind, key, data, deleted]]); }
+  /* Plusieurs fiches d'un coup : [[type, clé, données, supprimée], …]. */
+  function recordAll(list) {
+    var evs = list.map(function (x) { return { id: newId(), ts: new Date().toISOString(), kind: x[0], key: x[1], data: x[2], deleted: !!x[3], synced: false }; });
+    evs.forEach(function (e) { events.push(e); });
+    mirrorSave();
+    idbPut(evs).then(function (ok) { if (!ok) toast('Stockage de secours uniquement'); });
     render(); scheduleSync(1500);
-    return ev;
   }
 
   /* ---------- synchro avec le Sheet de la compta ---------- */
+  /* Version de Code.gs, lue dans ses réponses. Un ancien script accuserait réception des nouvelles fiches sans les garder :
+     elles attendent donc sur le téléphone que le script soit mis à jour. */
+  function scriptVersion() { try { return Number(localStorage.getItem('compta-script')) || 0; } catch (e) { return 0; } }
+  function noterVersion(r) {
+    var avant = scriptVersion(); try { localStorage.setItem('compta-script', String(r.version || 0)); } catch (e) {}
+    if (r.version >= 4 && avant < 4 && events.some(function (e) { return !e.synced; })) scheduleSync(300);
+  }
+  function retenu(e) { return K.KINDS_V4.indexOf(e.kind) >= 0 && scriptVersion() < 4; }
+
   function scheduleSync(ms) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); }
   function sync() {
     cfgLoad();
     if (!cfg.url || !cfg.token || syncing) return Promise.resolve({ ok: false, reason: 'config' });
     syncing = true; renderSync();
-    var pend = events.filter(function (e) { return !e.synced; });
+    var pend = events.filter(function (e) { return !e.synced && !retenu(e); });
     var body = JSON.stringify({ token: cfg.token, events: pend.map(function (e) { return { id: e.id, ts: e.ts, kind: e.kind, key: e.key, data: e.data, deleted: e.deleted }; }) });
     return fetch(cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body, redirect: 'follow' })
       .then(function (r) { return r.json(); })
@@ -81,6 +92,7 @@
       .then(function (r) { return r.json(); })
       .then(function (r) {
         if (!r || !r.ok) throw new Error('Lecture du Sheet impossible.');
+        noterVersion(r);
         var added = K.mergeEvents(events, r.compta || []);
         if (!added.length) return;
         added.forEach(function (e) { e.synced = true; events.push(e); });
@@ -96,47 +108,64 @@
     else if (pend) { txt = pend + ' à envoyer'; warn = true; }
     else txt = 'Sauvegardé';
     $('cptSync').textContent = txt; $('cptSyncR').classList.toggle('warn', warn);
+    $('cptScript').hidden = !(cfg.url && cfg.token && events.some(function (e) { return !e.synced && retenu(e); }));
   }
 
   /* ---------- données dérivées ---------- */
   function state() { return K.computeState(events); }
   function currentSeason() { return UI.season || K.saisonOf(today()); }
-  function valeur(o) { return o.sens === 'recette' ? o.montant : -o.montant; }
   function find(list, id) { return list.filter(function (x) { return x.id === id; })[0]; }
   var MOIS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
   function nomMois(k) { return MOIS[Number(k.slice(5, 7)) - 1] + ' ' + k.slice(0, 4); }
 
   /* ---------- rendu ---------- */
-  function opRow(o) {
-    var att = K.enAttente(o);
-    return '<button type="button" class="row' + (att ? ' chk' : '') + '" data-op="' + esc(o.id) + '"><span class="ic">' + UI.icon(o.mode) + '</span>' +
-      '<span><span class="t">' + esc(o.libelle) + '</span><span class="s">' + jour(o.date) + ', ' + esc(o.mode || '') + (att ? ' en attente' : '') + '</span></span>' +
-      '<span class="a' + (o.sens === 'recette' ? ' in' : '') + '">' + signe(valeur(o)) + '</span></button>';
+  /* Lignes de la saison, de la plus récente à la plus ancienne : opérations et dépôts d'espèces. */
+  function lignesSaison(st, s) {
+    return st.ops.concat(st.transferts).filter(function (o) { return K.inSaison(o, s); })
+      .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (a.id < b.id ? 1 : -1); });
+  }
+  /* marques : { verif: afficher « à vérifier », doublons: { id: autre } } */
+  function opRow(o, marques) {
+    var tr = o.sens === 'transfert', att = K.enAttente(o), notes = [tr ? 'caisse vers banque' : (o.mode || '') + (att ? ' en attente' : '')];
+    if (marques.verif && K.aVerifier(o)) notes.push('à vérifier');
+    if (marques.doublons[o.id]) notes.push('doublon probable');
+    return '<button type="button" class="row' + (att || notes.length > 1 ? ' chk' : '') + '" data-op="' + esc(o.id) + '"><span class="ic">' + UI.icon(o.mode) + '</span>' +
+      '<span><span class="t">' + esc(o.libelle) + '</span><span class="s">' + jour(o.date) + ', ' + esc(notes.join(', ')) + '</span></span>' +
+      '<span class="a' + (o.sens === 'recette' ? ' in' : '') + '">' + (tr ? eur(o.montant) : signe(o.sens === 'recette' ? o.montant : -o.montant)) + '</span></button>';
   }
 
   function render() {
     if (!ready || UI.tab !== 'compta') return;
-    var s = UI.refreshSeasons(), st = state(), view = mod.view;
-    var ops = st.ops.filter(function (o) { return K.inSaison(o, s); }).reverse();
-    $('heroCompta').innerHTML = view === 'home' ? heroHome(st, s) : '<h1>' + (view === 'ops' ? 'Opérations' : 'Stats') + '</h1>';
-    if (view === 'home') renderHome(st, s, ops);
-    else if (view === 'ops') renderOps(ops);
+    var s = UI.refreshSeasons(), st = state(), view = mod.view, ops = lignesSaison(st, s);
+    var marques = { verif: !!st.depart, doublons: K.doublons(ops) };
+    $('heroCompta').innerHTML = view === 'home' ? heroHome(st, s, ops) : '<h1>' + (view === 'ops' ? 'Opérations' : 'Stats') + '</h1>';
+    if (view === 'home') renderHome(st, s, ops, marques);
+    else if (view === 'ops') renderOps(st, ops, marques);
     else renderStats(st, s);
   }
+  /* Date d'arrêt des soldes : aujourd'hui, ou la fin de la saison affichée si elle est passée. */
+  function arret(s) { var fin = K.saisonBounds(s).fin; return fin < today() ? fin : today(); }
 
-  function heroHome(st, s) {
-    return '<div class="hero-big"><div class="l">Résultat de la saison</div><div class="v">' + signe(K.totals(st, s).resultat) + '</div></div>';
+  function heroHome(st, s, ops) {
+    var at = arret(s), b = K.banque(st, at), n = ops.filter(K.aVerifier).length;
+    if (b == null) return '<div class="hero-big"><div class="l">Résultat de la saison</div><div class="v">' + signe(K.totals(st, s).resultat) + '</div><button type="button" class="hero-link" id="heroDepart" style="margin-top:8px">Indiquer le solde en banque de départ</button></div>';
+    return '<div class="hero-big"><div class="l">En banque' + (at < today() ? ' au ' + fmtDate(at) : '') + '</div><div class="v">' + (b < 0 ? '−' : '') + eur(Math.abs(b)) + '</div>' +
+      '<button type="button" class="hero-link" id="heroVerif" style="margin-top:8px">' + (n ? plur(n, 'opération') + ' à vérifier' : 'Tout est vérifié sur les relevés') + '</button></div>';
   }
 
-  function renderHome(st, s, ops) {
-    var t = K.totals(st, s), max = Math.max(t.recettes, t.depenses, 1), fin = K.saisonBounds(s).fin;
-    var c = K.caisse(st, fin < today() ? fin : today()), mem = K.membresSaison(st, s);
+  function renderHome(st, s, ops, marques) {
+    var t = K.totals(st, s), max = Math.max(t.recettes, t.depenses, 1);
+    var c = K.caisse(st, arret(s)), mem = K.membresSaison(st, s);
     function flux(id, v, sg) { var b = $(id); b.querySelector('b').textContent = (v ? sg : '') + eur(v); b.querySelector('i').style.width = v / max * 100 + '%'; }
     flux('cptRec', t.recettes, '+'); flux('cptDep', t.depenses, '−');
-    var nAtt = ops.filter(K.enAttente).length;
-    $('cptAlerts').innerHTML = nAtt ? '<button type="button" class="line alert" data-alert="attente"><span>' + (nAtt > 1 ? nAtt + ' chèques à encaisser' : '1 chèque à encaisser') + '</span><b>' + eur(t.chequesAttente) + '</b></button>' : '';
+    $('cptRes').hidden = !st.depart; $('cptRes').querySelector('b').textContent = signe(t.resultat);
+    var nAtt = ops.filter(K.enAttente).length, nDbl = Object.keys(marques.doublons).length, r = st.releves[st.releves.length - 1], cmp = r && (s === UI.saisonEnCours() || s === K.saisonOf(r.date)) && K.comparerReleve(st, r);
+    function alerte(id, txt, v) { return '<button type="button" class="line alert" data-alert="' + id + '"><span>' + txt + '</span><b>' + v + '</b></button>'; }
+    $('cptAlerts').innerHTML = (nAtt ? alerte('attente', nAtt > 1 ? nAtt + ' chèques à encaisser' : '1 chèque à encaisser', eur(t.chequesAttente)) : '') +
+      (cmp && cmp.ecart ? alerte('releve', 'Écart avec le relevé du ' + fmtDate(cmp.date), signe(cmp.ecart)) : '') +
+      (nDbl ? alerte('doublon', 'Doublon probable', 'Voir') : '');
     $('cptCaisse').querySelector('b').textContent = eur(c.solde);
-    $('cptLast').innerHTML = ops.slice(0, 3).map(opRow).join('') || '<p class="empty" style="margin:8px 0 14px">Aucune opération cette saison. Touchez + pour commencer.</p>';
+    $('cptLast').innerHTML = ops.slice(0, 3).map(function (o) { return opRow(o, marques); }).join('') || '<p class="empty" style="margin:8px 0 14px">Aucune opération cette saison. Touchez + pour commencer.</p>';
     renderMembres(st, s, mem);
     renderSync();
   }
@@ -157,9 +186,9 @@
     $('cptReconduire').textContent = 'Reconduire ' + plur(rec.length, 'membre') + ' de la saison précédente';
   }
 
-  function renderOps(ops) {
-    $('cptFilters').innerHTML = [['', 'Tout'], ['recette', 'Recettes'], ['depense', 'Dépenses']].map(function (f) {
-      return '<button type="button" data-f="' + f[0] + '" aria-pressed="' + (F.sens === f[0]) + '">' + f[1] + '</button>';
+  function renderOps(st, ops, marques) {
+    $('cptFilters').innerHTML = [['', 'Tout'], ['recette', 'Recettes'], ['depense', 'Dépenses'], ['verif', 'À vérifier']].map(function (f) {
+      return '<button type="button" data-f="' + f[0] + '" aria-pressed="' + ((F.averif ? 'verif' : F.sens) === f[0]) + '">' + f[1] + '</button>';
     }).join('');
     function options(id, tout, liste, val) {
       $(id).innerHTML = '<option value="">' + tout + '</option>' + liste.map(function (x) { return '<option' + (x === val ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('');
@@ -171,13 +200,14 @@
     $('cptMore').setAttribute('aria-expanded', String(!$('cptMoreBox').hidden));
     if (document.activeElement !== $('cptQ')) $('cptQ').value = F.q;
 
-    var vus = K.filtrer(ops, F), mois = [];
+    var vus = K.filtrer(ops.map(function (o) { return marques.doublons[o.id] ? Object.assign({ note: 'doublon probable' }, o) : o; }), F), mois = [];
     $('cptNb').textContent = plur(vus.length, 'opération'); $('cptSum').textContent = signe(K.somme(vus));
     vus.forEach(function (o) { var k = o.date.slice(0, 7); if (mois.indexOf(k) < 0) mois.push(k); });
     $('cptOps').innerHTML = mois.map(function (k) {
       var l = vus.filter(function (o) { return o.date.slice(0, 7) === k; });
-      return '<div class="grp"><h2>' + nomMois(k) + '</h2><span>' + signe(K.somme(l)) + '</span></div>' + l.map(opRow).join('');
-    }).join('') || '<p class="empty">' + (ops.length ? 'Aucune opération ne correspond. Changez de filtre ou effacez la recherche.' : 'Aucune opération cette saison.') + '</p>';
+      return '<div class="grp"><h2>' + nomMois(k) + '</h2><span>' + signe(K.somme(l)) + '</span></div>' + l.map(function (o) { return opRow(o, marques); }).join('');
+    }).join('') || '<p class="empty">' + (F.averif && !F.q && !F.mode && !F.categorie ? 'Rien à vérifier : tout a été vu sur les relevés.' : ops.length ? 'Aucune opération ne correspond. Changez de filtre ou effacez la recherche.' : 'Aucune opération cette saison.') + '</p>';
+    $('cptReleve').hidden = !F.averif;
   }
 
   function renderStats(st, s) {
@@ -217,17 +247,20 @@
     record('op', key, data);
   }
 
+  function noteDoublon(d) { return d ? '<p class="note warn" style="margin-top:4px">Doublon probable avec « ' + esc(d.libelle) + ' » du ' + fmtDate(d.date) + ', même montant.</p>' : ''; }
+
   /* Ajouter ou modifier une recette ou une dépense. */
-  function opSheet(o) {
+  function opSheet(o, doublon) {
     UI.sheet(o ? 'Modifier' : 'Ajouter',
-      '<form id="shForm" novalidate autocomplete="off"><div class="seg" id="shSens">' + UI.buttons([['depense', 'Dépense'], ['recette', 'Recette']]) + '</div>' +
+      '<form id="shForm" novalidate autocomplete="off">' + noteDoublon(doublon) + '<div class="seg" id="shSens">' + UI.buttons([['depense', 'Dépense'], ['recette', 'Recette']]) + '</div>' +
       champMontant('Montant en euros', o && o.montant) +
       '<label class="lab" for="shLib" style="margin-top:6px">Description</label><input id="shLib" class="f" maxlength="80" placeholder="Tubes de volants, subvention…" value="' + esc(o ? o.libelle : '') + '">' +
       '<div class="lab">Payé par</div><div class="modes" id="shMode">' + UI.buttons(MODES_BTN) + '</div>' +
       '<div class="pair"><div><label class="lab" for="shCat">Catégorie</label><select id="shCat" class="f"></select></div>' + champDate(o ? o.date : today()) + '</div>' +
-      champCoche('shEnc', 'Chèque encaissé', o && o.pointe) + FIN +
+      champCoche('shEnc', 'Chèque encaissé', o && o.pointe) + champCoche('shVu', 'Vu sur le relevé de banque', o && o.verifie) + FIN +
       (o ? '<button type="button" class="del" id="shDel">Supprimer</button>' + histo(o.legacy || 'op', o.id) : '') + '</form>');
-    function maj() { $('shEncL').hidden = !(sens.get() === 'recette' && mode.get() === 'chèque'); }
+    function maj() { $('shEncL').hidden = !(sens.get() === 'recette' && mode.get() === 'chèque'); $('shVuL').hidden = mode.get() === 'espèces'; }
+    $('shVu').addEventListener('change', function () { if (this.checked) $('shEnc').checked = true; });   // vu sur le relevé = encaissé
     function cats(choisie) {
       var list = (sens.get() === 'recette' ? K.CATEGORIES_RECETTES : K.CATEGORIES_DEPENSES).slice();
       if (choisie && list.indexOf(choisie) < 0) list.push(choisie);   // ancienne catégorie conservée à la modification
@@ -241,6 +274,7 @@
     onSubmit(function () {
       var cheque = sens.get() === 'recette' && mode.get() === 'chèque';
       var d = { date: $('shDate').value, sens: sens.get(), libelle: $('shLib').value.trim(), montant: lireMontant($('shAmt').value), categorie: $('shCat').value, mode: mode.get(), pointe: cheque ? $('shEnc').checked : true };
+      d.verifie = $('shVu').checked && d.mode !== 'espèces' && d.pointe;
       if (erreurs(K.validateOp(d, today()).errors)) return;
       UI.closeSheet();
       if (o) ecrireOp(o, d); else record('op', newId(), d);
@@ -252,22 +286,23 @@
   }
 
   /* Ajouter ou modifier un membre et sa cotisation (qui crée la recette « Adhésions »). */
-  function membreSheet(m, payer) {
+  function membreSheet(m, payer, doublon) {
     var s = m ? m.saison : currentSeason(), dejaPaye = !!(m && m.paye);
     UI.sheet(m ? 'Cotisation' : 'Ajouter un membre',
-      '<form id="shForm" novalidate autocomplete="off"><label class="lab" for="shNom">Prénom, avec l\'initiale du nom si besoin</label><input id="shNom" class="f" maxlength="24" placeholder="Marie B." value="' + esc(m ? m.prenom : '') + '">' +
+      '<form id="shForm" novalidate autocomplete="off">' + noteDoublon(doublon) + '<label class="lab" for="shNom">Prénom, avec l\'initiale du nom si besoin</label><input id="shNom" class="f" maxlength="24" placeholder="Marie B." value="' + esc(m ? m.prenom : '') + '">' +
       champCoche('shPaye', 'Cotisation ' + s + ' payée', dejaPaye || payer || !m) +
       '<div id="shPaid">' + champMontant('Montant en euros', (m && Number(m.montant)) || K.COTISATION_DEFAUT) +
-      '<div class="lab">Payé par</div><div class="modes" id="shMode">' + UI.buttons(MODES_BTN) + '</div>' + champDate(dejaPaye ? m.date || '' : today()) + '</div>' + FIN +
+      '<div class="lab">Payé par</div><div class="modes" id="shMode">' + UI.buttons(MODES_BTN) + '</div>' + champDate(dejaPaye ? m.date || '' : today()) + champCoche('shVu', 'Vu sur le relevé de banque', dejaPaye && m.verifie) + '</div>' + FIN +
       (m ? '<button type="button" class="del" id="shDel">Supprimer le membre</button>' + histo('membre', m.id) : '') + '</form>');
-    var mode = UI.choice($('shMode'));
-    if (dejaPaye) mode.set(m.mode);   // nouveau paiement : le mode n'est jamais supposé, il se choisit
+    function vu() { $('shVuL').hidden = mode.get() === 'espèces'; }
+    var mode = UI.choice($('shMode'), vu);
+    if (dejaPaye) { mode.set(m.mode); vu(); }   // nouveau paiement : le mode n'est jamais supposé, il se choisit
     function maj() { $('shPaid').hidden = !$('shPaye').checked; }
     $('shPaye').addEventListener('change', maj); maj();
     if (!m) $('shNom').focus();
     onSubmit(function () {
       var paye = $('shPaye').checked, d = K.membreData(m || { saison: s, mode: 'virement', montant: K.COTISATION_DEFAUT, date: today() });
-      d.prenom = $('shNom').value.trim(); d.paye = paye;
+      d.prenom = $('shNom').value.trim(); d.paye = paye; d.verifie = paye && $('shVu').checked && mode.get() !== 'espèces';
       var err = [];
       if (paye) {
         d.montant = lireMontant($('shAmt').value); d.date = $('shDate').value;
@@ -281,29 +316,102 @@
     if (m) UI.confirmTwice($('shDel'), function () { UI.closeSheet(); record('membre', m.id, K.membreData(m), true); toast('Membre supprimé'); });
   }
 
-  /* Compter la caisse. */
-  function caisseSheet() {
-    var c = K.caisse(state(), today());
-    UI.sheet('Compter la caisse',
-      '<form id="shForm" novalidate autocomplete="off"><p class="note" style="margin-top:8px">D\'après l\'appli, il y a ' + eur(c.solde) + ' dans la caisse.' +
-      (c.comptage ? ' Dernier comptage : ' + eur(c.comptage.montant) + ' le ' + fmtDate(c.comptage.date) + '.' : '') + ' La caisse repart du montant que vous comptez.</p>' +
-      champMontant('Montant compté en euros', 0) + champDate(today()) + FIN + '</form>');
-    $('shAmt').focus();
+  /* La caisse : la compter, ou déposer des espèces en banque. t = dépôt à modifier. */
+  function caisseSheet(t) {
+    var c = K.caisse(state(), today()), act = null;
+    UI.sheet(t ? 'Dépôt en banque' : 'Caisse',
+      '<form id="shForm" novalidate autocomplete="off">' + (t ? '' : '<div class="seg" id="shAct">' + UI.buttons([['compter', 'Compter'], ['deposer', 'Déposer en banque']]) + '</div>') +
+      '<p class="note" id="shNote" style="margin-top:12px"></p><label class="amt-l" for="shAmt" id="shAmtL"></label><input id="shAmt" class="amt" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + ecrireMontant(t && t.montant) + '">' +
+      champDate(t ? t.date : today()) + champCoche('shVu', 'Vu sur le relevé de banque', t && t.verifie) + FIN +
+      (t ? '<button type="button" class="del" id="shDel">Supprimer</button>' + histo('transfert', t.id.slice(2)) : '') + '</form>');
+    function maj(v) {
+      act = v;
+      var dep = v === 'deposer';
+      $('shVuL').hidden = !dep;
+      $('shAmtL').textContent = dep ? 'Montant déposé en euros' : 'Montant compté en euros';
+      $('shNote').textContent = dep ? 'L\'argent passe de la caisse à la banque : ni recette, ni dépense. ' + (t ? '' : 'Dans la caisse : ' + eur(c.solde) + '.')
+        : 'D\'après l\'appli, il y a ' + eur(c.solde) + ' dans la caisse.' + (c.comptage ? ' Dernier comptage : ' + eur(c.comptage.montant) + ' le ' + fmtDate(c.comptage.date) + '.' : '') + ' La caisse repart du montant que vous comptez.';
+    }
+    if (!t) UI.choice($('shAct'), maj).set('compter');
+    maj(t ? 'deposer' : 'compter');
+    if (!t) $('shAmt').focus();
     onSubmit(function () {
-      var d = { date: $('shDate').value, montant: lireMontant($('shAmt').value) };
-      if (erreurs(K.validateComptage(d, today()).errors)) return;
-      UI.closeSheet(); record('comptage', newId(), d); toast('Comptage enregistré');
+      var dep = act === 'deposer', d = { date: $('shDate').value, montant: lireMontant($('shAmt').value) };
+      if (erreurs((dep ? K.validateTransfert : K.validateComptage)(d, today()).errors)) return;
+      if (dep) d.verifie = $('shVu').checked;
+      UI.closeSheet(); record(dep ? 'transfert' : 'comptage', t ? t.id.slice(2) : newId(), d);
+      toast(!dep ? 'Comptage enregistré' : t ? 'Dépôt modifié' : 'Dépôt en banque enregistré');
+    });
+    if (t) UI.confirmTwice($('shDel'), function () {
+      UI.closeSheet(); record('transfert', t.id.slice(2), { date: t.date, montant: t.montant, verifie: !!t.verifie }, true); toast('Dépôt supprimé');
     });
   }
 
+  function lireSolde(v) { return lireMontant(String(v).replace('−', '-')); }
+  function ecrireSolde(n) { return n == null ? '' : Number(n).toFixed(2).replace('.', ','); }
+  function champSolde(label, v) { return '<label class="amt-l" for="shAmt">' + label + '</label><input id="shAmt" class="amt" inputmode="decimal" autocomplete="off" placeholder="0,00" value="' + ecrireSolde(v) + '">'; }
+
+  /* Solde de départ du compte, lu sur un relevé. */
+  function departSheet() {
+    var d = state().depart;
+    UI.sheet('Solde de départ', '<form id="shForm" novalidate autocomplete="off"><p class="note" style="margin-top:8px">Le solde du compte lu sur le relevé, à la veille de la première opération saisie dans l\'appli. Le solde en banque se calcule ensuite tout seul.</p>' +
+      champSolde('Solde sur le relevé en euros', d && d.montant) + champDate(d ? d.date : K.addDays(K.DEBUT_COMPTA, -1)) + FIN + '</form>');
+    if (!d) $('shAmt').focus();
+    onSubmit(function () {
+      var x = { date: $('shDate').value, montant: lireSolde($('shAmt').value) };
+      if (erreurs(K.validateSolde(x, today()).errors)) return;
+      UI.closeSheet(); record('depart', 'banque', x); toast('Solde de départ enregistré');
+    });
+  }
+
+  /* Comparer le solde calculé à celui d'un relevé, puis cocher d'un coup tout ce qui est juste. */
+  function releveSheet(date) {
+    var st = state();
+    if (!st.depart) return departSheet();
+    date = date || K.addDays(today().slice(0, 8) + '01', -1);   // fin du mois précédent
+    function connu(d) { return st.releves.filter(function (r) { return r.date === d; }).pop(); }
+    UI.sheet('Relevé de banque', '<form id="shForm" novalidate autocomplete="off">' + champSolde('Solde final sur le relevé en euros', (connu(date) || {}).montant) + champDate(date) +
+      '<div id="shCmp" aria-live="polite"></div>' + champCoche('shTout', '', true) + FIN + '<button type="button" class="del quiet" id="shDepart">Solde de départ : ' + eur(st.depart.montant) + ' au ' + fmtDate(st.depart.date) + '</button></form>');
+    var c = null;
+    function maj() {
+      var d = { date: $('shDate').value, montant: lireSolde($('shAmt').value) }, m = $('shAmt').value.trim();
+      c = m && !K.validateSolde(d, today()).errors.length ? K.comparerReleve(st, d) : null;
+      $('shCmp').innerHTML = !c ? '' : '<div class="line" style="margin-top:12px"><span>Solde calculé par l\'appli</span><b>' + eur(c.calcule) + '</b></div>' +
+        '<div class="line' + (c.ecart ? ' alert' : '') + '"><span>' + (c.ecart ? 'Écart' : 'Aucun écart') + '</span><b>' + (c.ecart ? signe(c.ecart) : 'Tout est juste') + '</b></div>' +
+        (c.ecart ? '<p class="note">' + (c.pistes.length ? 'Piste, même montant que l\'écart : ' + c.pistes.slice(0, 3).map(function (o) { return esc(o.libelle) + ' du ' + fmtDate(o.date); }).join(' ; ') + '.' : c.aCocher.length ? 'Cherchez parmi les ' + plur(c.aCocher.length, 'opération') + ' à vérifier jusqu\'à cette date : oubli, doublon, montant, ou chèque pas encore débité.' : 'Une opération du relevé manque sans doute dans l\'appli.') + '</p>' : '');
+      $('shToutL').hidden = !c || !!c.ecart || !c.aCocher.length;
+      if (c) $('shToutL').querySelector('span').textContent = 'Cocher « vu sur le relevé » : ' + plur(c.aCocher.length, 'opération');
+    }
+    $('shAmt').addEventListener('input', maj);
+    $('shDate').addEventListener('change', function () { var r = connu(this.value); $('shAmt').value = ecrireSolde(r && r.montant); maj(); });
+    $('shDepart').addEventListener('click', departSheet);
+    maj();
+    onSubmit(function () {
+      var d = { date: $('shDate').value, montant: lireSolde($('shAmt').value) }, err = K.validateSolde(d, today()).errors;
+      if (!err.length && d.date < st.depart.date) err = ['Ce relevé est antérieur au solde de départ.'];
+      if (erreurs(err)) return;
+      var list = [['releve', 'r-' + d.date, d]], n = 0;
+      if (c && !c.ecart && $('shTout').checked) c.aCocher.forEach(function (o) { n++; list.push.apply(list, cocher(st, o)); });
+      UI.closeSheet(); recordAll(list);
+      toast(n ? plur(n, 'opération') + ' cochée' + (n > 1 ? 's' : '') : c && c.ecart ? 'Relevé enregistré, écart à trouver' : 'Relevé enregistré');
+    });
+  }
+  /* Fiches à écrire pour marquer une opération « vue sur le relevé ». */
+  function cocher(st, o) {
+    if (o.sens === 'transfert') return [['transfert', o.id.slice(2), { date: o.date, montant: o.montant, verifie: true }]];
+    if (o.auto) return [['membre', o.id.slice(2), Object.assign(K.membreData(find(st.membres, o.id.slice(2))), { verifie: true })]];
+    var d = Object.assign(K.opData(o), { verifie: true });
+    return o.legacy ? [[o.legacy, o.id, { date: o.date }, true], ['op', newId(), d]] : [['op', o.id, d]];
+  }
+
   function ouvrirOp(id) {
-    var st = state(), o = find(st.ops, id); if (!o) return;
-    if (o.auto) membreSheet(find(st.membres, id.slice(2))); else opSheet(o);
+    var st = state(), l = lignesSaison(st, currentSeason()), o = find(l, id), dbl = K.doublons(l)[id]; if (!o) return;
+    if (o.sens === 'transfert') caisseSheet(o); else if (o.auto) membreSheet(find(st.membres, id.slice(2)), false, dbl); else opSheet(o, dbl);
   }
 
   /* ---------- actions ---------- */
   function go(view, f) {
-    F = Object.assign({ sens: '', mode: '', categorie: '', q: '' }, f); $('cptMoreBox').hidden = true;
+    F = Object.assign({ sens: '', mode: '', categorie: '', q: '', averif: false }, f); $('cptMoreBox').hidden = true;
     UI.show('compta', view);
   }
 
@@ -315,8 +423,10 @@
       if (b.hasAttribute('data-op')) ouvrirOp(b.getAttribute('data-op'));
       else if (b.hasAttribute('data-mb')) membreSheet(find(state().membres, b.getAttribute('data-mb')));
       else if (b.hasAttribute('data-pay')) membreSheet(find(state().membres, b.getAttribute('data-pay')), true);
-      else if (b.hasAttribute('data-alert')) go('ops', { q: 'en attente' });
-      else if (b.hasAttribute('data-f')) { F.sens = b.getAttribute('data-f'); if (F.categorie && !K.filtrer(state().ops, { sens: F.sens, categorie: F.categorie }).length) F.categorie = ''; refiltrer(); }
+      else if (b.getAttribute('data-alert') === 'releve') releveSheet(state().releves.pop().date);
+      else if (b.hasAttribute('data-alert')) go('ops', { q: b.getAttribute('data-alert') === 'doublon' ? 'doublon' : 'en attente' });
+      else if (b.id === 'cptReleve') releveSheet();
+      else if (b.hasAttribute('data-f')) { var f = b.getAttribute('data-f'); F.averif = f === 'verif'; F.sens = F.averif ? '' : f; if (F.categorie && !K.filtrer(state().ops, { sens: F.sens, categorie: F.categorie }).length) F.categorie = ''; refiltrer(); }
       else if (b.id === 'cptMore') { var box = $('cptMoreBox'); box.hidden = !box.hidden; if (box.hidden) F.mode = F.categorie = ''; refiltrer(); }
       else if (b.id === 'cptPaid') { showPaid = !showPaid; render(); }
     });
@@ -327,7 +437,10 @@
     $('cptFMode').addEventListener('change', function () { F.mode = this.value; refiltrer(); });
     $('cptFCat').addEventListener('change', function () { F.categorie = this.value; refiltrer(); });
     $('cptAll').addEventListener('click', function () { go('ops'); });
-    $('cptCaisse').addEventListener('click', caisseSheet);
+    $('cptCaisse').addEventListener('click', function () { caisseSheet(); });
+    $('heroCompta').addEventListener('click', function (e) {
+      if (e.target.id === 'heroDepart') departSheet(); else if (e.target.id === 'heroVerif') go('ops', { averif: true });
+    });
     $('cptAddMb').addEventListener('click', function () { membreSheet(null); });
     $('cptReconduire').addEventListener('click', function () {
       var list = K.aReconduire(state(), currentSeason());
@@ -340,7 +453,7 @@
     $('cptExport').addEventListener('click', function () {
       UI.download('compta-sauvegarde-complete-' + today() + '.json', JSON.stringify({ app: 'compta', version: 1, exportedAt: new Date().toISOString(), events: events.map(function (e) { return { id: e.id, ts: e.ts, kind: e.kind, key: e.key, data: e.data, deleted: e.deleted }; }) }, null, 1), 'application/json');
     });
-    $('cptCsv').addEventListener('click', function () { UI.download('recap-' + currentSeason().replace('/', '-') + '.csv', '\ufeff' + K.recapCsv(state(), currentSeason()), 'text/csv'); });
+    $('cptCsv').addEventListener('click', function () { UI.download('recap-' + currentSeason().replace('/', '-') + '.csv', '\ufeff' + K.recapCsv(state(), currentSeason(), today()), 'text/csv'); });
     $('cptImport').addEventListener('click', function () { $('cptFile').click(); });
     $('cptFile').addEventListener('change', function () {
       var f = this.files && this.files[0]; if (!f) return;

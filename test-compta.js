@@ -64,6 +64,36 @@ assert.ok(K.validateOp({ date: '2026-10-05', sens: 'depense', libelle: 'ok', mon
 // CSV
 assert.ok(K.recapCsv(st, '2026/2027').indexOf('Adhésions;50') >= 0, 'csv adhésions');
 
+// banque : solde de départ, dépôt d'espèces, vu sur le relevé (montants inventés)
+assert.strictEqual(K.banque(st, '2026-12-31'), null, 'pas de solde de départ : pas de solde en banque');
+assert.strictEqual(ctx.soldeBanque_(by, '2026-12-31'), '');
+var evb = events.concat([
+  ev('depart', 'banque', { date: '2025-08-31', montant: 1000 }, false, '2026-12-01T10:00:00Z'),
+  ev('transfert', 't1', { date: '2026-10-25', montant: 30, verifie: false }, false, '2026-12-01T11:00:00Z')
+]);
+var sb = K.computeState(evb), byb = ctx.donneesDepuis_(evb);
+// 1000 − 100 (salle) = 900 ; − 95,8 + 50 (Marie) + 50 (chèque Luc) + 30 (dépôt) = 934,2 ; les espèces et chèques en attente ne comptent pas
+assert.strictEqual(K.banque(sb, '2026-08-31'), 900); assert.strictEqual(K.banque(sb, '2026-12-31'), 934.2);
+['2025-08-31', '2026-08-31', '2026-09-12', '2026-10-24', '2026-10-25', '2026-12-31'].forEach(function (d) { assert.strictEqual(ctx.soldeBanque_(byb, d), K.banque(sb, d), 'banque appli = Sheet au ' + d); });
+assert.strictEqual(K.caisse(sb, '2026-12-31').solde, 12.5, 'le dépôt sort de la caisse');
+assert.deepStrictEqual(K.totals(sb, '2026/2027'), K.totals(st, '2026/2027'), 'un dépôt n\'est ni une recette ni une dépense');
+assert.ok(K.saisonsFrom(evb, '2026-12-23').indexOf('2024/2025') < 0, 'la date du solde de départ n\'ouvre pas de saison');
+assert.strictEqual(K.mergeEvents([], evb).length, evb.length, 'les nouvelles fiches passent la fusion');
+assert.ok(K.recapCsv(sb, '2026/2027', '2026-12-23').indexOf('Solde en banque au 23/12/2026;934,2') >= 0);
+// comparaison avec un relevé
+var cr = K.comparerReleve(sb, { date: '2026-12-31', montant: 934.2 });
+assert.strictEqual(cr.ecart, 0); assert.strictEqual(cr.aCocher.length, 5, 'à cocher : salle, tubes, Marie, Luc, dépôt');
+cr = K.comparerReleve(sb, { date: '2026-12-31', montant: 1030 });
+assert.strictEqual(cr.ecart, 95.8); assert.deepStrictEqual(cr.pistes.map(function (o) { return o.id; }), ['a']);
+// « vu sur le relevé » survit à une modification
+assert.strictEqual(K.opData({ verifie: true }).verifie, true); assert.strictEqual(K.membreData({ verifie: true }).verifie, true);
+// doublons : deux cotisations le même jour ne comptent pas, une recette saisie en plus d'une cotisation oui
+var o1 = { id: '1', sens: 'recette', montant: 50, date: '2026-10-05', auto: true }, o2 = Object.assign({}, o1, { id: '2' }), o3 = { id: '3', sens: 'recette', montant: 50, date: '2026-10-07' };
+assert.deepStrictEqual(K.doublons([o1, o2]), {});
+assert.deepStrictEqual(Object.keys(K.doublons([o1, o3])), ['1', '3']);
+assert.deepStrictEqual(K.doublons([o1, Object.assign({}, o3, { date: '2026-10-09' })]), {}, 'plus de 3 jours');
+assert.deepStrictEqual(K.doublons([Object.assign({ verifie: true }, o1), Object.assign({ verifie: true }, o3)]), {}, 'vus tous les deux sur le relevé');
+
 // filtres, recherche et historique des corrections
 var ops27 = st.ops.filter(function (o) { return K.inSaison(o, '2026/2027'); });
 function ids(f) { return K.filtrer(ops27, f).map(function (o) { return o.id; }).sort().join(); }

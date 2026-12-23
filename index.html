@@ -123,6 +123,7 @@
       <button type="button" class="flow out" id="cptDep"><span class="l">Dépenses</span><b></b><i></i></button>
     </div>
     <div id="cptAlerts"></div>
+    <div class="line" id="cptRes" hidden><span>Résultat de la saison</span><b></b></div>
     <button type="button" class="line last" id="cptCaisse"><span>Caisse</span><b></b></button>
     <div class="sec"><h2>Dernières opérations</h2><button type="button" class="link" id="cptAll">Tout voir</button></div>
     <div id="cptLast"></div>
@@ -138,6 +139,7 @@
       <summary><span>Sauvegarde et export</span><span class="r" id="cptSyncR"><span id="cptSync"></span></span></summary>
       <div>
         <p class="note">La compta utilise la même connexion au Google Sheet que les volants (Volants, « Sauvegarde et sécurité »).</p>
+        <p class="note warn" id="cptScript" hidden>Le solde de départ, les relevés et les dépôts d'espèces restent sur ce téléphone tant que le script du Google Sheet (Code.gs) n'est pas mis à jour.</p>
         <div class="btns">
           <button class="pill" id="cptSyncBtn" type="button">Synchroniser</button>
           <button class="pill quiet" id="cptCsv" type="button">Récap pour l'AG (CSV)</button>
@@ -163,6 +165,7 @@
       <div class="chips" id="cptFilters" style="margin-top:10px"></div>
       <div class="sum"><span id="cptNb"></span><b id="cptSum"></b></div>
     </div>
+    <button type="button" class="wide" id="cptReleve" style="margin-top:4px" hidden>Comparer avec un relevé de banque</button>
     <div id="cptOps"></div>
   </div>
   <div data-view="stats" hidden>
